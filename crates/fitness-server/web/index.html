@@ -16,6 +16,7 @@
     <button data-tab="workout">Workout</button>
     <button data-tab="plan">Plan</button>
     <button data-tab="progress">Progress</button>
+    <button data-tab="health">Health</button>
   </nav>
   <div class="user-box">
     <span id="userLine" class="muted small"></span>
@@ -247,6 +248,132 @@
       <div id="sessionList"><p class="muted">Loading sessions...</p></div>
     </div>
   </section>
+
+  <section id="tab-health" class="tab-page hidden">
+    <h1>Health</h1>
+    <div class="card">
+      <h2>Today</h2>
+      <div id="healthToday"><p class="muted">Loading...</p></div>
+    </div>
+
+    <div class="card">
+      <h2>Log a reading</h2>
+      <form id="healthSampleForm" class="grid-form">
+        <label>Reading
+          <select name="kind">
+            <option value="heart_rate_bpm">Heart rate (bpm)</option>
+            <option value="resting_heart_rate_bpm">Resting heart rate (bpm)</option>
+            <option value="hrv_sdnn_ms">HRV SDNN (ms)</option>
+            <option value="hrv_rmssd_ms">HRV RMSSD (ms)</option>
+            <option value="spo2_percent">Blood oxygen (%)</option>
+            <option value="respiratory_rate_per_min">Respiratory rate (/min)</option>
+            <option value="body_temperature_c">Body temperature (C)</option>
+            <option value="skin_temperature_c">Skin temperature (C)</option>
+            <option value="blood_pressure_mmhg">Blood pressure (mmHg)</option>
+            <option value="blood_glucose_mmol_l">Blood glucose (mmol/L)</option>
+            <option value="body_fat_percent">Body fat (%)</option>
+            <option value="vo2_max_ml_kg_min">VO2 max</option>
+            <option value="mindful_minutes">Mindful minutes</option>
+            <option value="dietary_energy_kcal">Food energy (kcal)</option>
+            <option value="hydration_ml">Water (mL)</option>
+          </select>
+        </label>
+        <label>When<input name="when" type="datetime-local" required></label>
+        <label>Value<input name="value" type="number" step="any" min="0" required></label>
+        <label>Second value (diastolic for blood pressure)<input name="value2" type="number" step="any" min="0"></label>
+        <label>Source
+          <select name="source">
+            <option value="manual">Manual</option>
+            <option value="apple_watch">Apple Watch</option>
+            <option value="iphone">iPhone</option>
+            <option value="health_connect">Health Connect</option>
+            <option value="huawei_health">Huawei Health</option>
+          </select>
+        </label>
+        <button class="primary" type="submit">Save reading</button>
+      </form>
+      <p class="muted small" id="healthSampleResult"></p>
+    </div>
+
+    <div class="card">
+      <h2>Log sleep</h2>
+      <form id="healthSleepForm" class="grid-form">
+        <label>Asleep from<input name="start_at" type="datetime-local" required></label>
+        <label>Wake<input name="end_at" type="datetime-local" required></label>
+        <label>Deep minutes (optional)<input name="deep_min" type="number" min="0" step="1"></label>
+        <label>REM minutes (optional)<input name="rem_min" type="number" min="0" step="1"></label>
+        <button class="primary" type="submit">Save sleep</button>
+      </form>
+      <p class="muted small" id="healthSleepResult"></p>
+    </div>
+
+    <div class="card">
+      <h2>Log a workout</h2>
+      <form id="healthWorkoutForm" class="grid-form">
+        <label>Activity
+          <select name="activity_type">
+            <option value="running">Running</option>
+            <option value="walking">Walking</option>
+            <option value="cycling">Cycling</option>
+            <option value="swimming">Swimming</option>
+            <option value="strength_training">Strength training</option>
+            <option value="hiking">Hiking</option>
+            <option value="yoga">Yoga</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label>Start<input name="start_at" type="datetime-local" required></label>
+        <label>End<input name="end_at" type="datetime-local" required></label>
+        <label>Energy kcal (optional)<input name="energy_kcal" type="number" min="0" step="1"></label>
+        <label>Distance m (optional)<input name="distance_m" type="number" min="0" step="1"></label>
+        <label>Avg heart rate (optional)<input name="avg_heart_rate_bpm" type="number" min="20" max="250" step="1"></label>
+        <button class="primary" type="submit">Save workout</button>
+      </form>
+      <p class="muted small" id="healthWorkoutResult"></p>
+    </div>
+
+    <div class="card">
+      <h2>Profile</h2>
+      <form id="healthCharsForm" class="grid-form">
+        <label>Date of birth<input name="date_of_birth" type="date"></label>
+        <label>Biological sex
+          <select name="biological_sex">
+            <option value="">Not set</option>
+            <option value="female">Female</option>
+            <option value="male">Male</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label>Blood type
+          <select name="blood_type">
+            <option value="">Not set</option>
+            <option>O+</option><option>O-</option>
+            <option>A+</option><option>A-</option>
+            <option>B+</option><option>B-</option>
+            <option>AB+</option><option>AB-</option>
+          </select>
+        </label>
+        <label class="check-row"><input type="checkbox" name="wheelchair_use"> Wheelchair user</label>
+        <button class="primary" type="submit">Save profile</button>
+      </form>
+      <p class="muted small" id="healthCharsResult"></p>
+    </div>
+
+    <div class="card">
+      <h2>Import Apple Health export</h2>
+      <p class="muted small">Choose export.xml from your Apple Health archive, or paste its contents. Records go to your account only. Importing the same file twice skips duplicates.</p>
+      <input id="appleXmlFile" type="file" accept=".xml,text/xml">
+      <label style="margin-top:12px">Or paste XML<textarea id="appleXmlText" rows="6" placeholder="&lt;HealthData&gt;..."></textarea></label>
+      <button id="appleXmlImport" class="primary" type="button" style="margin-top:12px">Import</button>
+      <p id="appleXmlResult" class="result-line"></p>
+    </div>
+
+    <div class="card">
+      <h2>Your readings</h2>
+      <button id="healthExportBtn" type="button">Download health JSON</button>
+      <div id="healthRecent" style="margin-top:10px"><p class="muted">Loading recent readings...</p></div>
+    </div>
+  </section>
 </main>
 
 <nav class="bottom-nav hidden" id="bottomTabs">
@@ -254,6 +381,7 @@
   <button data-tab="workout">Workout</button>
   <button data-tab="plan">Plan</button>
   <button data-tab="progress">Progress</button>
+    <button data-tab="health">Health</button>
 </nav>
 
 <script src="/app.js"></script>

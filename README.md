@@ -30,6 +30,7 @@ openGym clone's exercise catalogue into it locally.
 | Imports | — | Strong/Hevy | — | Backup export | **Strong + Hevy CSV import into the session tree** |
 | Platforms | iOS/Android/watch/web | Native iOS/watch/Android | iOS + PWA | PWA only | **Installable PWA today; pure-Rust core + JSON contract is UniFFI-ready for native iOS/Android/watch shells (next step, see Roadmap)** |
 | Accounts / sync | Passkeys + field-merge sync | — | — | — | **Password accounts + hashed session tokens, per-profile isolation, stored sync docs with merge/conflict handling; passkey-ready credential store (platform assertion verification still pending native shells)** |
+| Health data | HealthKit/Health Connect both ways (native apps) | HealthKit writes | Apple Health import | — | **Unified per-profile health engine in the server + PWA Health tab: activity intervals, vitals, sleep stages, workouts, characteristics, Apple export.xml import with idempotent dedup (live sensor capture arrives with the native shells — nothing here fakes it)** |
 
 ## Architecture
 
@@ -44,6 +45,7 @@ crates/fitness-core      pure Rust, no I/O — the engine
   routines.rs            starter routines (PPL, Upper/Lower, Full Body, 5x5) loadable as sessions
   sync.rs                per-profile SyncDoc, revision + field-level merge, pairing codes
   auth.rs                PBKDF2-HMAC-SHA256 password credentials, hashed session tokens, per-profile guard, passkey-ready credential store
+  health.rs              unified health domain: 70+ canonical kinds (Apple HealthKit / Health Connect / Huawei identifiers), unit conversion + ranges, sleep/workouts/characteristics, summaries, daily series, 90-vs-365d trends, reference-range flags, Apple Health export.xml parser
   import.rs              Strong/Hevy CSV → session tree
 crates/fitness-server    Axum + SQLite single binary
   API + embedded PWA (account gate, Summary rings, Workout builder + rest timer,
@@ -111,6 +113,15 @@ PY
 - `GET /api/export`, `GET /api/export/sessions.csv`, `POST /api/import/full` — full JSON/CSV data freedom
 - `POST /api/tools/plates|one-rep-max|warmup` — lifter's calculator tools
 - `POST /api/import/strong-hevy` — import Strong/Hevy CSV history
+- `GET /api/health/types` — canonical health-kind catalogue (70+ kinds) with Apple HealthKit, Android Health Connect and Huawei Health Service Kit identifiers, canonical units and aggregation class (public)
+- `POST|GET /api/health/samples?kind=&from=&to=&limit=&offset=`, `DELETE /api/health/samples/{id}` — measured/logged samples (steps, distance, energy, exercise/stand time, heart rate, HRV, SpO2, blood pressure as one paired sample, glucose, temperatures, body measures, VO2 max, mobility/running/cycling metrics, mindful minutes, nutrition, hydration, hearing exposure, cycle records); units are converted to canonical (mi→m, lb→kg, mg/dL→mmol/L, °F→°C, fraction→% SpO2, kPa→mmHg…) and ranges validated server-side; duplicates by id/external_id are skipped and counted
+- `POST|GET /api/health/sleep`, `DELETE /api/health/sleep/{id}` — sleep sessions with stages (in_bed/awake/core/deep/rem)
+- `POST|GET /api/health/workouts`, `DELETE /api/health/workouts/{id}` — health workouts (activity type, energy, distance, avg/max heart rate)
+- `GET|PUT /api/health/characteristics` — date of birth, biological sex, blood type, wheelchair use, activity-move mode
+- `GET /api/health/summary?date=` — derived day totals from samples + logged ring day (shown side by side), rings, latest vitals, last sleep with totals/efficiency, reference-range flags
+- `GET /api/health/stats?kind=&end_date=` — per-kind summary, daily series, Apple-style 90-day vs prior-365-day trend, flags
+- `GET /api/health/export`, `POST /api/health/import/json` — health JSON export/import (also folded into `/api/export` + `/api/import/full`); re-imports are idempotent
+- `POST /api/health/import/apple-xml` — Apple Health `export.xml` import (raw XML body or JSON `{"xml": ...}`, up to 64 MiB): quantity/category records, blood-pressure correlations paired into one sample, sleep stages grouped into sessions, workouts with heart-rate statistics, activity summaries applied to your ring days; unknown/clinical types are counted and skipped, never invented
 
 ## Test
 
@@ -128,13 +139,22 @@ stats and goal pacing, starter routines backed by the seed catalogue, sync
 field-level merge/conflicts/tombstones and pairing codes, Strong/Hevy CSV import,
 and accounts: PBKDF2 test vectors, register/login + duplicate/weak/unknown-email
 rules, hashed expiring session tokens, the per-profile isolation guard, and the
-passkey-ready credential store (binding, ownership, sign-count rollback).
+passkey-ready credential store (binding, ownership, sign-count rollback), Strong/Hevy CSV import, and the health engine: kind-catalogue mappings for Apple/Health Connect/Huawei, unit conversions (distance/mass/glucose/temperature/SpO2/blood-pressure/energy), range validation, summaries and daily series, 90-vs-365-day trends, sleep totals/efficiency, reference-range flags, characteristics validation, and an Apple export.xml fixture (steps, heart rate, SpO2 fraction, blood-pressure correlation pairing, sleep-stage grouping, workout statistics, activity summaries, unknown-type counting, deterministic dedup ids).
 
 ## Roadmap (honest remaining work)
 
 1. **Native shells** — UniFFI bindings over `fitness-core` (the same shape Syntax
-   uses) for SwiftUI iOS/watchOS and Jetpack Compose Android, with HealthKit /
-   Health Connect writes.
+   uses) for SwiftUI iOS/watchOS and Jetpack Compose Android. The server-side
+   health engine is ready for them: canonical sample/sleep/workout JSON +
+   `kind_from_external` mappings for HealthKit, Health Connect and Huawei
+   Health Service Kit, with unit conversion the shells can reuse. Remaining
+   shell work: live read/write against the platform health stores (HealthKit
+   via the Rust `objc2-health-kit` bindings on iOS, Health Connect on Android,
+   Health Service Kit on OpenHarmony), interval-overlap dedup between devices
+   (the server currently dedups exact ids/external ids, not overlapping
+   intervals from different sources), characteristics parsing from Apple
+   exports, and ECG/audiogram/clinical-record handling (currently counted and
+   skipped). Nothing in the server claims live sensor capture.
 2. **Animated media** — the catalogue importer accepts media references; wiring the
    existing openGym WebP/MP4 library (from your clone) by reference is a hosting
    decision, not bundled here.

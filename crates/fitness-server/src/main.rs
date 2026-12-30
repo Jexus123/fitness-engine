@@ -1,8 +1,9 @@
+use axum::body::Bytes;
 use axum::{
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use fitness_core::{
@@ -17,6 +18,10 @@ use fitness_core::{
     verify_password, Experience, Goal, GuidedSession, MediaRef, Muscle,
     PlanRequest, ProgressionSystem, RingGoals, Schedule, Session, SyncDoc, UserAccount,
     DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID, SESSION_TTL_SECS,
+    all_kinds, daily_series, day_summary, parse_apple_health_xml, range_flags, sha256_hex,
+    summarize_kind, timestamp_date, trend_for_kind, validate_characteristics, validate_sample,
+    validate_sleep_session, validate_workout, HealthCharacteristics, HealthKind, HealthSample,
+    HealthWorkout, SleepSession,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -353,12 +358,33 @@ async fn claim_legacy_handler(State(db): State<AppState>, headers: HeaderMap) ->
         "DELETE FROM sessions WHERE profile_id=?1 AND id IN (SELECT id FROM sessions WHERE profile_id=?2)",
         params![user.id, legacy],
     );
+    let _ = conn.execute(
+        "DELETE FROM health_samples WHERE profile_id=?1 AND id IN (SELECT id FROM health_samples WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let _ = conn.execute(
+        "DELETE FROM health_sleep_sessions WHERE profile_id=?1 AND id IN (SELECT id FROM health_sleep_sessions WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let _ = conn.execute(
+        "DELETE FROM health_workouts WHERE profile_id=?1 AND id IN (SELECT id FROM health_workouts WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let _ = conn.execute(
+        "DELETE FROM health_characteristics WHERE profile_id=?1 AND EXISTS (SELECT 1 FROM health_characteristics WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
     let bw = conn.execute("UPDATE body_weights SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let act = conn.execute("UPDATE activities SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let sync = conn.execute("UPDATE sync_docs SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let sess = conn.execute("UPDATE sessions SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let hsamples = conn.execute("UPDATE health_samples SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let hsleeps = conn.execute("UPDATE health_sleep_sessions SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let hworkouts = conn.execute("UPDATE health_workouts SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let hchars = conn.execute("UPDATE health_characteristics SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     Ok(Json(json!({
-        "claimed": {"sessions": sess, "body_weights": bw, "activities": act, "sync_docs": sync},
+        "claimed": {"sessions": sess, "body_weights": bw, "activities": act, "sync_docs": sync,
+                    "health_samples": hsamples, "sleep_sessions": hsleeps, "health_workouts": hworkouts, "characteristics": hchars},
         "profile_id": user.id,
     })))
 }
@@ -508,8 +534,10 @@ async fn health(State(db): State<AppState>) -> Json<Value> {
     let exercises: i64 = conn.query_row("SELECT COUNT(*) FROM exercises", [], |r| r.get(0)).unwrap_or(0);
     let users: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
     Json(json!({
-        "ok": true, "service": "fitness", "version": "0.3.0",
+        "ok": true, "service": "fitness", "version": "0.4.0",
         "exercises": exercises, "routines": starter_routines().len(), "users": users,
+        "health_kinds": all_kinds().len(),
+        "health": "unified health engine (samples/sleep/workouts/characteristics per profile); catalogue at GET /api/health/types",
         "auth": "password accounts required for data APIs; passkey credential store ready (platform verification pending)"
     }))
 }
@@ -1126,13 +1154,17 @@ async fn export_handler(State(db): State<AppState>, headers: HeaderMap) -> Resul
     let conn = db.conn.lock().unwrap();
     let user = auth_user(&conn, &headers)?;
     Ok(Json(json!({
-        "version": "0.3.0",
+        "version": "0.4.0",
         "exported_at": chrono_today(),
         "profile_id": user.id,
         "exercises": load_catalog(&conn),
         "sessions": load_sessions(&conn, &user.id),
         "activities": load_activities(&conn, &user.id),
         "body_weights": load_body_weights(&conn, &user.id),
+        "health_samples": load_health_samples(&conn, &user.id),
+        "sleep_sessions": load_health_sleep(&conn, &user.id),
+        "health_workouts": load_health_workouts(&conn, &user.id),
+        "characteristics": load_health_characteristics(&conn, &user.id),
     })))
 }
 
@@ -1186,7 +1218,7 @@ async fn import_full_handler(
     let arr = |key: &str| -> Vec<Value> {
         v.get(key).and_then(|x| x.as_array()).cloned().unwrap_or_default()
     };
-    let mut counts = json!({"exercises": 0, "sessions": 0, "activities": 0, "body_weights": 0});
+    let mut counts = json!({"exercises": 0, "sessions": 0, "activities": 0, "body_weights": 0, "health_samples": 0, "sleep_sessions": 0, "health_workouts": 0, "characteristics": 0});
     for item in arr("exercises") {
         if let Ok(ex) = serde_json::from_value::<Exercise>(item) {
             if upsert_exercise(&conn, &ex).is_ok() {
@@ -1223,6 +1255,34 @@ async fn import_full_handler(
                 params![user.id, e.date, e.weight_kg, e.note],
             );
             counts["body_weights"] = json!(counts["body_weights"].as_u64().unwrap_or(0) + 1);
+        }
+    }
+    {
+        let mut items = arr("health_samples");
+        items.extend(arr("samples"));
+        let wrap = json!({"samples": items});
+        let out = apply_sample_batch(&conn, &user.id, &wrap);
+        counts["health_samples"] = json!(out.accepted);
+    }
+    {
+        let out = apply_sleep_batch(&conn, &user.id, &json!({"sleep_sessions": arr("sleep_sessions")}));
+        counts["sleep_sessions"] = json!(out.accepted);
+    }
+    {
+        let out = apply_workout_batch(&conn, &user.id, &json!({"health_workouts": arr("health_workouts")}));
+        counts["health_workouts"] = json!(out.accepted);
+    }
+    if let Some(c) = v.get("characteristics") {
+        if !c.is_null() {
+            if let Ok(raw) = serde_json::from_value::<HealthCharacteristics>(c.clone()) {
+                if let Ok(c) = validate_characteristics(raw) {
+                    let _ = conn.execute(
+                        "INSERT INTO health_characteristics (profile_id,data_json) VALUES (?1,?2) ON CONFLICT(profile_id) DO UPDATE SET data_json=excluded.data_json",
+                        params![user.id, serde_json::to_string(&c).unwrap_or_else(|_| "{}".into())],
+                    );
+                    counts["characteristics"] = json!(1);
+                }
+            }
         }
     }
     Ok(Json(json!({"imported": counts})))
@@ -1276,6 +1336,639 @@ async fn rings_handler(
         .unwrap_or(DayActivity { date: date.clone(), move_kcal: 0.0, exercise_min: 0.0, stand_hours: 0.0, steps: 0 });
     let rings = compute_rings(&day, goals);
     Ok(Json(json!({"date": date, "goals": goals, "day": day, "rings": rings, "streak": current_streak(&activities, goals)})))
+}
+
+// ---------- unified health engine (v0.4) ----------
+
+fn row_health_sample(row: &rusqlite::Row) -> rusqlite::Result<HealthSample> {
+    let kind_str: String = row.get(1)?;
+    Ok(HealthSample {
+        id: row.get(0)?,
+        kind: HealthKind::from_canonical(&kind_str).unwrap_or(HealthKind::Steps),
+        start_at: row.get(2)?,
+        end_at: row.get(3)?,
+        value: row.get(4)?,
+        value2: row.get(5)?,
+        unit: row.get(6)?,
+        source: row.get(7)?,
+        external_id: row.get(8)?,
+        note: row.get(9)?,
+    })
+}
+
+fn load_health_samples(conn: &Connection, profile_id: &str) -> Vec<HealthSample> {
+    let mut stmt = conn
+        .prepare("SELECT id,kind,start_at,end_at,value,value2,unit,source,external_id,note FROM health_samples WHERE profile_id=?1 ORDER BY start_at, id")
+        .expect("prepare health_samples");
+    let rows = stmt.query_map(params![profile_id], row_health_sample).expect("query health_samples");
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+fn load_health_sleep(conn: &Connection, profile_id: &str) -> Vec<SleepSession> {
+    let mut stmt = conn
+        .prepare("SELECT id,start_at,end_at,source,external_id,note,stages_json FROM health_sleep_sessions WHERE profile_id=?1 ORDER BY start_at, id")
+        .expect("prepare health_sleep_sessions");
+    let rows = stmt
+        .query_map(params![profile_id], |row| {
+            let stages_json: String = row.get(6)?;
+            Ok(SleepSession {
+                id: row.get(0)?,
+                start_at: row.get(1)?,
+                end_at: row.get(2)?,
+                stages: serde_json::from_str(&stages_json).unwrap_or_default(),
+                source: row.get(3)?,
+                external_id: row.get(4)?,
+                note: row.get(5)?,
+            })
+        })
+        .expect("query health_sleep_sessions");
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+fn row_health_workout(row: &rusqlite::Row) -> rusqlite::Result<HealthWorkout> {
+    Ok(HealthWorkout {
+        id: row.get(0)?,
+        activity_type: row.get(1)?,
+        start_at: row.get(2)?,
+        end_at: row.get(3)?,
+        source: row.get(4)?,
+        external_id: row.get(5)?,
+        energy_kcal: row.get(6)?,
+        distance_m: row.get(7)?,
+        avg_heart_rate_bpm: row.get(8)?,
+        max_heart_rate_bpm: row.get(9)?,
+        note: row.get(10)?,
+    })
+}
+
+fn load_health_workouts(conn: &Connection, profile_id: &str) -> Vec<HealthWorkout> {
+    let mut stmt = conn
+        .prepare("SELECT id,activity_type,start_at,end_at,source,external_id,energy_kcal,distance_m,avg_heart_rate_bpm,max_heart_rate_bpm,note FROM health_workouts WHERE profile_id=?1 ORDER BY start_at, id")
+        .expect("prepare health_workouts");
+    let rows = stmt.query_map(params![profile_id], row_health_workout).expect("query health_workouts");
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+fn load_health_characteristics(conn: &Connection, profile_id: &str) -> Option<HealthCharacteristics> {
+    let data: Option<String> = conn
+        .query_row("SELECT data_json FROM health_characteristics WHERE profile_id=?1", params![profile_id], |r| r.get(0))
+        .optional()
+        .ok()?;
+    data.and_then(|d| serde_json::from_str(&d).ok())
+}
+
+fn health_row_id(prefix: &str, given: &str, dedup: &str) -> String {
+    if !given.trim().is_empty() {
+        given.trim().to_string()
+    } else {
+        format!("{}_{}", prefix, &sha256_hex(dedup.as_bytes())[..24])
+    }
+}
+
+/// Insert one already-validated sample. Returns Ok(true) when inserted,
+/// Ok(false) when skipped as a duplicate (same id or dedup key in profile).
+fn insert_health_sample(conn: &Connection, profile_id: &str, s: &HealthSample) -> Result<bool, String> {
+    let dedup = s.dedup_key();
+    let id = health_row_id("hs", &s.id, &dedup);
+    let dup: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM health_samples WHERE profile_id=?1 AND (id=?2 OR dedup_key=?3)",
+            params![profile_id, id, dedup],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if dup > 0 {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO health_samples (profile_id,id,kind,start_at,end_at,value,value2,unit,source,external_id,note,dedup_key) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+        params![profile_id, id, s.kind.as_str(), s.start_at, s.effective_end(), s.value, s.value2, s.unit, s.source, s.external_id, s.note, dedup],
+    )
+    .map(|_| true)
+    .map_err(|e| e.to_string())
+}
+
+fn insert_health_sleep(conn: &Connection, profile_id: &str, s: &SleepSession) -> Result<bool, String> {
+    let dedup = s.dedup_key();
+    let id = health_row_id("hsl", &s.id, &dedup);
+    let dup: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM health_sleep_sessions WHERE profile_id=?1 AND (id=?2 OR dedup_key=?3)",
+            params![profile_id, id, dedup],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if dup > 0 {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO health_sleep_sessions (profile_id,id,start_at,end_at,source,external_id,note,stages_json,dedup_key) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![profile_id, id, s.start_at, s.end_at, s.source, s.external_id, s.note, serde_json::to_string(&s.stages).unwrap_or_else(|_| "[]".into()), dedup],
+    )
+    .map(|_| true)
+    .map_err(|e| e.to_string())
+}
+
+fn insert_health_workout(conn: &Connection, profile_id: &str, w: &HealthWorkout) -> Result<bool, String> {
+    let dedup = w.dedup_key();
+    let id = health_row_id("hw", &w.id, &dedup);
+    let dup: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM health_workouts WHERE profile_id=?1 AND (id=?2 OR dedup_key=?3)",
+            params![profile_id, id, dedup],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    if dup > 0 {
+        return Ok(false);
+    }
+    conn.execute(
+        "INSERT INTO health_workouts (profile_id,id,activity_type,start_at,end_at,source,external_id,energy_kcal,distance_m,avg_heart_rate_bpm,max_heart_rate_bpm,note,dedup_key) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        params![profile_id, id, w.activity_type, w.start_at, w.end_at, w.source, w.external_id, w.energy_kcal, w.distance_m, w.avg_heart_rate_bpm, w.max_heart_rate_bpm, w.note, dedup],
+    )
+    .map(|_| true)
+    .map_err(|e| e.to_string())
+}
+
+fn batch_items<'a>(v: &'a Value, keys: &[&str]) -> Vec<&'a Value> {
+    for k in keys {
+        if let Some(arr) = v.get(*k).and_then(|x| x.as_array()) {
+            return arr.iter().collect();
+        }
+    }
+    if v.is_array() {
+        return v.as_array().unwrap().iter().collect();
+    }
+    if v.is_object() {
+        return vec![v];
+    }
+    Vec::new()
+}
+
+struct BatchOutcome {
+    accepted: usize,
+    skipped_duplicates: usize,
+    rejected: Vec<Value>,
+}
+
+fn apply_sample_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    let mut out = BatchOutcome { accepted: 0, skipped_duplicates: 0, rejected: Vec::new() };
+    for (index, item) in batch_items(v, &["samples", "health_samples"]).into_iter().enumerate() {
+        match serde_json::from_value::<HealthSample>(item.clone()) {
+            Ok(raw) => match validate_sample(raw) {
+                Ok(s) => match insert_health_sample(conn, profile_id, &s) {
+                    Ok(true) => out.accepted += 1,
+                    Ok(false) => out.skipped_duplicates += 1,
+                    Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+                },
+                Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+            },
+            Err(e) => out.rejected.push(json!({"index": index, "error": e.to_string()})),
+        }
+    }
+    out
+}
+
+fn apply_sleep_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    let mut out = BatchOutcome { accepted: 0, skipped_duplicates: 0, rejected: Vec::new() };
+    for (index, item) in batch_items(v, &["sessions", "sleep_sessions", "sleep"]).into_iter().enumerate() {
+        match serde_json::from_value::<SleepSession>(item.clone()) {
+            Ok(raw) => match validate_sleep_session(raw) {
+                Ok(s) => match insert_health_sleep(conn, profile_id, &s) {
+                    Ok(true) => out.accepted += 1,
+                    Ok(false) => out.skipped_duplicates += 1,
+                    Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+                },
+                Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+            },
+            Err(e) => out.rejected.push(json!({"index": index, "error": e.to_string()})),
+        }
+    }
+    out
+}
+
+fn apply_workout_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    let mut out = BatchOutcome { accepted: 0, skipped_duplicates: 0, rejected: Vec::new() };
+    for (index, item) in batch_items(v, &["workouts", "health_workouts"]).into_iter().enumerate() {
+        match serde_json::from_value::<HealthWorkout>(item.clone()) {
+            Ok(raw) => match validate_workout(raw) {
+                Ok(s) => match insert_health_workout(conn, profile_id, &s) {
+                    Ok(true) => out.accepted += 1,
+                    Ok(false) => out.skipped_duplicates += 1,
+                    Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+                },
+                Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+            },
+            Err(e) => out.rejected.push(json!({"index": index, "error": e.to_string()})),
+        }
+    }
+    out
+}
+
+async fn health_types_handler() -> Json<Value> {
+    let kinds: Vec<Value> = all_kinds()
+        .iter()
+        .map(|k| serde_json::to_value(k.info()).unwrap_or(Value::Null))
+        .collect();
+    Json(json!({
+        "version": "0.4.0",
+        "count": kinds.len(),
+        "kinds": kinds,
+        "contract": "canonical kind + unit are enforced by the server after conversion; apple/health_connect/huawei give the external identifiers native shells map from",
+    }))
+}
+
+#[derive(Deserialize)]
+struct HealthSamplesQuery {
+    kind: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+}
+
+async fn list_health_samples(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HealthSamplesQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let kind = match &q.kind {
+        Some(k) => Some(HealthKind::from_canonical(k).ok_or_else(|| err(StatusCode::BAD_REQUEST, "unknown kind (see /api/health/types)"))?),
+        None => None,
+    };
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let mut samples = load_health_samples(&conn, &user.id);
+    if let Some(kind) = kind {
+        samples.retain(|s| s.kind == kind);
+    }
+    if let Some(from) = &q.from {
+        samples.retain(|s| s.start_at >= *from);
+    }
+    if let Some(to) = &q.to {
+        samples.retain(|s| s.start_at <= *to);
+    }
+    let total = samples.len();
+    let offset = q.offset.unwrap_or(0);
+    let limit = q.limit.unwrap_or(500).min(5000);
+    let page: Vec<HealthSample> = samples.into_iter().skip(offset).take(limit).collect();
+    Ok(Json(json!({"samples": page, "count": page.len(), "total": total})))
+}
+
+async fn post_health_samples(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let out = apply_sample_batch(&conn, &user.id, &v);
+    Ok(Json(json!({"accepted": out.accepted, "skipped_duplicates": out.skipped_duplicates, "rejected": out.rejected})))
+}
+
+async fn delete_health_sample(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let n = conn
+        .execute("DELETE FROM health_samples WHERE profile_id=?1 AND id=?2", params![user.id, id])
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if n == 0 {
+        return Err(err(StatusCode::NOT_FOUND, "sample not found"));
+    }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn post_health_sleep(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let out = apply_sleep_batch(&conn, &user.id, &v);
+    Ok(Json(json!({"accepted": out.accepted, "skipped_duplicates": out.skipped_duplicates, "rejected": out.rejected})))
+}
+
+async fn list_health_sleep(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"sleep_sessions": load_health_sleep(&conn, &user.id)})))
+}
+
+async fn delete_health_sleep(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let n = conn
+        .execute("DELETE FROM health_sleep_sessions WHERE profile_id=?1 AND id=?2", params![user.id, id])
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if n == 0 {
+        return Err(err(StatusCode::NOT_FOUND, "sleep session not found"));
+    }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn post_health_workouts(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let out = apply_workout_batch(&conn, &user.id, &v);
+    Ok(Json(json!({"accepted": out.accepted, "skipped_duplicates": out.skipped_duplicates, "rejected": out.rejected})))
+}
+
+async fn list_health_workouts(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"workouts": load_health_workouts(&conn, &user.id)})))
+}
+
+async fn delete_health_workout(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let n = conn
+        .execute("DELETE FROM health_workouts WHERE profile_id=?1 AND id=?2", params![user.id, id])
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    if n == 0 {
+        return Err(err(StatusCode::NOT_FOUND, "workout not found"));
+    }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn get_health_characteristics(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"characteristics": load_health_characteristics(&conn, &user.id)})))
+}
+
+async fn put_health_characteristics(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(c): Json<HealthCharacteristics>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let c = validate_characteristics(c).map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
+    conn.execute(
+        "INSERT INTO health_characteristics (profile_id,data_json) VALUES (?1,?2) ON CONFLICT(profile_id) DO UPDATE SET data_json=excluded.data_json",
+        params![user.id, serde_json::to_string(&c).unwrap_or_else(|_| "{}".into())],
+    )
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"characteristics": c})))
+}
+
+#[derive(Deserialize)]
+struct HealthDateQuery {
+    date: Option<String>,
+    kind: Option<String>,
+    end_date: Option<String>,
+}
+
+async fn health_summary_handler(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HealthDateQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let date = q.date.unwrap_or_else(chrono_today);
+    if timestamp_date(&format!("{}T00:00:00Z", date)).is_none() {
+        return Err(err(StatusCode::BAD_REQUEST, "date must be YYYY-MM-DD"));
+    }
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let samples = load_health_samples(&conn, &user.id);
+    let sleeps = load_health_sleep(&conn, &user.id);
+    let workouts = load_health_workouts(&conn, &user.id);
+    let activities = load_activities(&conn, &user.id);
+    let derived = day_summary(&samples, &sleeps, &workouts, &date);
+    let logged = activities.iter().find(|a| a.date == date).cloned();
+    let day_for_rings = logged.clone().unwrap_or_else(|| DayActivity {
+        date: date.clone(),
+        move_kcal: derived.active_energy_kcal.unwrap_or(0.0),
+        exercise_min: derived.exercise_min.unwrap_or(0.0),
+        stand_hours: derived.stand_min.map(|m| m / 60.0).unwrap_or(0.0),
+        steps: derived.steps.map(|s| s as u32).unwrap_or(0),
+    });
+    let goals = RingGoals::default();
+    let rings = compute_rings(&day_for_rings, goals);
+    let latest: Vec<Value> = [
+        HealthKind::RestingHeartRate,
+        HealthKind::HrvSdnn,
+        HealthKind::HrvRmssd,
+        HealthKind::OxygenSaturation,
+        HealthKind::BloodGlucose,
+        HealthKind::BodyTemperature,
+        HealthKind::BodyMass,
+        HealthKind::BodyFatPercent,
+        HealthKind::Vo2Max,
+        HealthKind::BloodPressure,
+    ]
+    .iter()
+    .map(|k| serde_json::to_value(summarize_kind(&samples, *k)).unwrap_or(Value::Null))
+    .collect();
+    let last_sleep = sleeps.iter().max_by(|a, b| a.end_at.cmp(&b.end_at)).map(|s| {
+        json!({
+            "session": s,
+            "asleep_minutes": s.asleep_minutes(),
+            "deep_minutes": s.deep_minutes(),
+            "rem_minutes": s.rem_minutes(),
+            "core_minutes": s.core_minutes(),
+            "awake_minutes": s.awake_minutes(),
+            "efficiency": s.efficiency(),
+        })
+    });
+    Ok(Json(json!({
+        "date": date,
+        "derived": derived,
+        "logged_activity": logged,
+        "rings_day": day_for_rings,
+        "rings": rings,
+        "goals": goals,
+        "latest": latest,
+        "last_sleep": last_sleep,
+        "flags": range_flags(&samples, &sleeps),
+        "note": "derived totals come from stored health samples; logged_activity is the manually logged ring day (POST /api/activity) — both are shown, neither silently overwrites the other",
+    })))
+}
+
+async fn health_stats_handler(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HealthDateQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let kind_str = q.kind.clone().unwrap_or_default();
+    let kind = HealthKind::from_canonical(&kind_str)
+        .ok_or_else(|| err(StatusCode::BAD_REQUEST, "kind query param required (see /api/health/types)"))?;
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let samples = load_health_samples(&conn, &user.id);
+    let sleeps = load_health_sleep(&conn, &user.id);
+    let series: Vec<Value> = daily_series(&samples, kind)
+        .into_iter()
+        .map(|(date, value)| json!({"date": date, "value": value}))
+        .collect();
+    let flags: Vec<Value> = range_flags(&samples, &sleeps)
+        .into_iter()
+        .filter(|f| f.kind == kind.as_str())
+        .map(|f| serde_json::to_value(f).unwrap_or(Value::Null))
+        .collect();
+    Ok(Json(json!({
+        "kind": kind.as_str(),
+        "summary": summarize_kind(&samples, kind),
+        "daily_series": series,
+        "trend": trend_for_kind(&samples, kind, q.end_date.as_deref()),
+        "flags": flags,
+        "note": "flags are reference-range annotations on stored records, not a diagnosis",
+    })))
+}
+
+async fn health_export_handler(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({
+        "version": "0.4.0",
+        "exported_at": chrono_today(),
+        "profile_id": user.id,
+        "health_samples": load_health_samples(&conn, &user.id),
+        "sleep_sessions": load_health_sleep(&conn, &user.id),
+        "health_workouts": load_health_workouts(&conn, &user.id),
+        "characteristics": load_health_characteristics(&conn, &user.id),
+    })))
+}
+
+async fn health_import_json_handler(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let samples = apply_sample_batch(&conn, &user.id, &v);
+    let sleeps = apply_sleep_batch(&conn, &user.id, &v);
+    let workouts = apply_workout_batch(&conn, &user.id, &v);
+    let characteristics_saved = match v.get("characteristics") {
+        Some(c) if !c.is_null() => match serde_json::from_value::<HealthCharacteristics>(c.clone()).and_then(|raw| {
+            validate_characteristics(raw).map_err(|e| serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
+        }) {
+            Ok(c) => {
+                let _ = conn.execute(
+                    "INSERT INTO health_characteristics (profile_id,data_json) VALUES (?1,?2) ON CONFLICT(profile_id) DO UPDATE SET data_json=excluded.data_json",
+                    params![user.id, serde_json::to_string(&c).unwrap_or_else(|_| "{}".into())],
+                );
+                true
+            }
+            Err(_) => false,
+        },
+        _ => false,
+    };
+    Ok(Json(json!({
+        "samples": {"accepted": samples.accepted, "skipped_duplicates": samples.skipped_duplicates, "rejected": samples.rejected},
+        "sleep_sessions": {"accepted": sleeps.accepted, "skipped_duplicates": sleeps.skipped_duplicates, "rejected": sleeps.rejected},
+        "workouts": {"accepted": workouts.accepted, "skipped_duplicates": workouts.skipped_duplicates, "rejected": workouts.rejected},
+        "characteristics_saved": characteristics_saved,
+    })))
+}
+
+fn upsert_activity_preserve_steps(conn: &Connection, profile_id: &str, a: &DayActivity) {
+    let existing_steps: Option<u32> = conn
+        .query_row("SELECT steps FROM activities WHERE profile_id=?1 AND date=?2", params![profile_id, a.date], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten();
+    let steps = if a.steps == 0 { existing_steps.unwrap_or(0) } else { a.steps };
+    let _ = conn.execute(
+        "INSERT INTO activities (profile_id,date,move_kcal,exercise_min,stand_hours,steps) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(profile_id,date) DO UPDATE SET move_kcal=excluded.move_kcal, exercise_min=excluded.exercise_min, stand_hours=excluded.stand_hours, steps=excluded.steps",
+        params![profile_id, a.date, a.move_kcal, a.exercise_min, a.stand_hours, steps],
+    );
+}
+
+async fn apple_xml_handler(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let text = String::from_utf8_lossy(&body);
+    let xml_text: String = if text.trim_start().starts_with('{') {
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(v) => v.get("xml").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+            Err(_) => text.into_owned(),
+        }
+    } else {
+        text.into_owned()
+    };
+    if xml_text.trim().is_empty() {
+        return Err(err(StatusCode::BAD_REQUEST, "empty Apple Health XML (send raw XML or JSON {\"xml\": \"...\"})"));
+    }
+    let parsed = parse_apple_health_xml(&xml_text);
+    let mut samples_inserted = 0usize;
+    let mut samples_skipped = 0usize;
+    for s in &parsed.samples {
+        match insert_health_sample(&conn, &user.id, s) {
+            Ok(true) => samples_inserted += 1,
+            Ok(false) => samples_skipped += 1,
+            Err(_) => samples_skipped += 1,
+        }
+    }
+    let mut sleeps_inserted = 0usize;
+    let mut sleeps_skipped = 0usize;
+    for s in &parsed.sleep_sessions {
+        match insert_health_sleep(&conn, &user.id, s) {
+            Ok(true) => sleeps_inserted += 1,
+            _ => sleeps_skipped += 1,
+        }
+    }
+    let mut workouts_inserted = 0usize;
+    let mut workouts_skipped = 0usize;
+    for w in &parsed.workouts {
+        match insert_health_workout(&conn, &user.id, w) {
+            Ok(true) => workouts_inserted += 1,
+            _ => workouts_skipped += 1,
+        }
+    }
+    let mut activities_applied = 0usize;
+    for a in &parsed.activity_summaries {
+        upsert_activity_preserve_steps(&conn, &user.id, a);
+        activities_applied += 1;
+    }
+    Ok(Json(json!({
+        "samples_inserted": samples_inserted,
+        "samples_skipped_duplicates": samples_skipped,
+        "sleep_sessions_inserted": sleeps_inserted,
+        "sleep_sessions_skipped_duplicates": sleeps_skipped,
+        "workouts_inserted": workouts_inserted,
+        "workouts_skipped_duplicates": workouts_skipped,
+        "activity_summaries_applied": activities_applied,
+        "skipped_unknown_types": parsed.skipped_types,
+        "skipped_records": parsed.skipped_records,
+        "note": "re-importing the same export is idempotent: duplicates are counted, not re-inserted",
+    })))
 }
 
 fn chrono_today() -> String {
@@ -1451,7 +2144,32 @@ async fn main() {
             token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS sync_docs (
             profile_id TEXT NOT NULL, doc_id TEXT NOT NULL, revision INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
-            updated_at TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, PRIMARY KEY(profile_id, doc_id));",
+            updated_at TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, PRIMARY KEY(profile_id, doc_id));
+         CREATE TABLE IF NOT EXISTS health_samples (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL,
+            kind TEXT NOT NULL, start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+            value REAL NOT NULL, value2 REAL, unit TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT '', external_id TEXT, note TEXT NOT NULL DEFAULT '',
+            dedup_key TEXT NOT NULL DEFAULT '', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_health_samples_profile ON health_samples(profile_id, kind, start_at);
+         CREATE INDEX IF NOT EXISTS idx_health_samples_dedup ON health_samples(profile_id, dedup_key);
+         CREATE TABLE IF NOT EXISTS health_sleep_sessions (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL,
+            start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT '', external_id TEXT, note TEXT NOT NULL DEFAULT '',
+            stages_json TEXT NOT NULL DEFAULT '[]', dedup_key TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_health_sleep_profile ON health_sleep_sessions(profile_id, start_at);
+         CREATE TABLE IF NOT EXISTS health_workouts (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL,
+            activity_type TEXT NOT NULL, start_at TEXT NOT NULL, end_at TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT '', external_id TEXT,
+            energy_kcal REAL, distance_m REAL, avg_heart_rate_bpm REAL, max_heart_rate_bpm REAL,
+            note TEXT NOT NULL DEFAULT '', dedup_key TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_health_workouts_profile ON health_workouts(profile_id, start_at);
+         CREATE TABLE IF NOT EXISTS health_characteristics (
+            profile_id TEXT PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}');",
     )
     .expect("create schema");
     // Migrate DBs created before the media list existed.
@@ -1558,6 +2276,19 @@ async fn main() {
         .route("/api/tools/one-rep-max", post(one_rm_tool_handler))
         .route("/api/tools/warmup", post(warmup_handler))
         .route("/api/import/strong-hevy", post(import_csv_handler))
+        .route("/api/health/types", get(health_types_handler))
+        .route("/api/health/samples", get(list_health_samples).post(post_health_samples))
+        .route("/api/health/samples/{id}", delete(delete_health_sample))
+        .route("/api/health/sleep", get(list_health_sleep).post(post_health_sleep))
+        .route("/api/health/sleep/{id}", delete(delete_health_sleep))
+        .route("/api/health/workouts", get(list_health_workouts).post(post_health_workouts))
+        .route("/api/health/workouts/{id}", delete(delete_health_workout))
+        .route("/api/health/characteristics", get(get_health_characteristics).put(put_health_characteristics))
+        .route("/api/health/summary", get(health_summary_handler))
+        .route("/api/health/stats", get(health_stats_handler))
+        .route("/api/health/export", get(health_export_handler))
+        .route("/api/health/import/json", post(health_import_json_handler))
+        .route("/api/health/import/apple-xml", post(apple_xml_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
         .with_state(db);
 
     let port = std::env::var("FITNESS_PORT").unwrap_or_else(|_| "8080".to_string());

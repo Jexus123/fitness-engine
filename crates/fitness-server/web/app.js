@@ -144,6 +144,7 @@ function showTab(name) {
   $$(".tab-page").forEach((el) => el.classList.toggle("hidden", el.id !== "tab-" + name));
   $$("#topTabs button, #bottomTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   if (name === "progress") loadProgress();
+  if (name === "health") loadHealth();
   window.scrollTo({ top: 0 });
 }
 document.addEventListener("click", (ev) => {
@@ -619,6 +620,229 @@ $("#sessionList").addEventListener("click", async (ev) => {
     }
   } catch (e) { /* keep list as-is on failure */ }
 });
+
+
+/* ---------- health engine (v0.4) ---------- */
+function localIso(v) {
+  if (!v) return "";
+  const d = new Date(v);
+  if (isNaN(d)) return v;
+  const pad = (n) => String(n).padStart(2, "0");
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? "+" : "-";
+  const ao = Math.abs(off);
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" +
+    pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) +
+    sign + pad(Math.floor(ao / 60)) + ":" + pad(ao % 60);
+}
+function nowLocalInput() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+function healthFmt(v, unit, dec) {
+  if (v == null) return "—";
+  return Number(v).toFixed(dec == null ? 1 : dec) + (unit ? " " + unit : "");
+}
+async function loadHealth() {
+  const todayEl = $("#healthToday");
+  try {
+    const s = await api("/api/health/summary?date=" + today());
+    const d = s.derived || {};
+    const latest = {};
+    (s.latest || []).forEach((x) => { latest[x.kind] = x; });
+    const lv = (k) => { const x = latest[k]; return x ? x.latest_value : null; };
+    const bpX = latest["blood_pressure_mmhg"];
+    const bp = bpX && bpX.latest_value != null ? Math.round(bpX.latest_value) + "/" + Math.round(bpX.latest_value2 || 0) + " mmHg" : "—";
+    const sleep = s.last_sleep ? (Math.round(s.last_sleep.asleep_minutes) / 60).toFixed(1) + " h (deep " + Math.round(s.last_sleep.deep_minutes) + "m, REM " + Math.round(s.last_sleep.rem_minutes) + "m)" : "—";
+    const rows = [
+      ["Steps", healthFmt(d.steps, "", 0)],
+      ["Distance", healthFmt(d.distance_m, "m", 0)],
+      ["Active energy", healthFmt(d.active_energy_kcal, "kcal", 0)],
+      ["Exercise", healthFmt(d.exercise_min, "min", 0)],
+      ["Mindful", healthFmt(d.mindful_min, "min", 0)],
+      ["Heart rate avg today", healthFmt(d.heart_rate_avg_bpm, "bpm", 0)],
+      ["Resting heart rate", healthFmt(lv("resting_heart_rate_bpm"), "bpm", 0)],
+      ["HRV SDNN", healthFmt(latest["hrv_sdnn_ms"] ? latest["hrv_sdnn_ms"].avg : null, "ms", 0)],
+      ["Blood oxygen", healthFmt(lv("spo2_percent"), "%", 0)],
+      ["Blood pressure", bp],
+      ["Blood glucose", healthFmt(lv("blood_glucose_mmol_l"), "mmol/L", 1)],
+      ["Body temperature", healthFmt(lv("body_temperature_c"), "°C", 1)],
+      ["Weight", healthFmt(lv("body_mass_kg"), "kg", 1)],
+      ["Last sleep", sleep]
+    ];
+    if (todayEl) todayEl.innerHTML = rows.map((r) => "<div class='health-row'><span>" + esc(r[0]) + "</span><b>" + esc(r[1]) + "</b></div>").join("");
+    const flags = s.flags || [];
+    if (flags.length && todayEl) {
+      todayEl.innerHTML += "<p class='muted small' style='margin-top:10px'>" + flags.slice(-3).map((f) => esc(f.note || f.label)).join(" · ") + "</p>";
+    }
+    const rec = await api("/api/health/samples?limit=15");
+    const recEl = $("#healthRecent");
+    if (recEl) {
+      const list = (rec.samples || []).slice().reverse();
+      recEl.innerHTML = list.length ? list.map((x) =>
+        "<div class='health-row'><span>" + esc(String(x.kind || "").replace(/_/g, " ")) + " <span class='muted'>" + esc(String(x.start_at || "").slice(0, 16).replace("T", " ")) + "</span></span><b>" +
+        esc(Number(x.value).toFixed(1)) + (x.value2 != null ? "/" + esc(Number(x.value2).toFixed(1)) : "") + "</b></div>"
+      ).join("") : "<p class='muted'>No readings yet. Log one above.</p>";
+    }
+    const sf = $("#healthSampleForm");
+    if (sf && !sf.elements.when.value) sf.elements.when.value = nowLocalInput();
+    try {
+      const ch = (await api("/api/health/characteristics")).characteristics;
+      const cf = $("#healthCharsForm");
+      if (ch && cf) {
+        if (ch.date_of_birth) cf.elements.date_of_birth.value = ch.date_of_birth;
+        if (ch.biological_sex) cf.elements.biological_sex.value = ch.biological_sex;
+        if (ch.blood_type) cf.elements.blood_type.value = ch.blood_type;
+        if (ch.wheelchair_use != null) cf.elements.wheelchair_use.checked = !!ch.wheelchair_use;
+      }
+    } catch (e) { /* profile is optional */ }
+  } catch (e) {
+    if (todayEl) todayEl.innerHTML = "<p class='muted'>" + esc(e.message) + "</p>";
+  }
+}
+const healthSampleForm0 = $("#healthSampleForm");
+if (healthSampleForm0) {
+  healthSampleForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthSampleResult");
+    try {
+      const sample = {
+        kind: f.elements.kind.value,
+        start_at: localIso(f.elements.when.value),
+        value: Number(f.elements.value.value),
+        unit: "",
+        source: f.elements.source.value,
+        note: ""
+      };
+      if (f.elements.value2.value !== "") sample.value2 = Number(f.elements.value2.value);
+      const res = await api("/api/health/samples", { method: "POST", body: JSON.stringify({ samples: [sample] }) });
+      if (res.rejected && res.rejected.length) {
+        if (out) out.textContent = "Not saved: " + res.rejected[0].error;
+      } else {
+        if (out) out.textContent = "Saved.";
+        loadHealth();
+      }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthSleepForm0 = $("#healthSleepForm");
+if (healthSleepForm0) {
+  healthSleepForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthSleepResult");
+    try {
+      const startAt = localIso(f.elements.start_at.value);
+      const endAt = localIso(f.elements.end_at.value);
+      const deep = f.elements.deep_min.value === "" ? 0 : Number(f.elements.deep_min.value);
+      const rem = f.elements.rem_min.value === "" ? 0 : Number(f.elements.rem_min.value);
+      const startMs = new Date(f.elements.start_at.value).getTime();
+      const endMs = new Date(f.elements.end_at.value).getTime();
+      const totalMin = Math.round((endMs - startMs) / 60000);
+      if (!totalMin || totalMin <= 0) throw new Error("Wake must be after asleep-from.");
+      if (deep + rem > totalMin) throw new Error("Deep + REM minutes exceed the time asleep.");
+      const at = (minFromStart) => { const d = new Date(startMs + minFromStart * 60000); const pad = (n) => String(n).padStart(2, "0"); const off = -d.getTimezoneOffset(); const sign = off >= 0 ? "+" : "-"; const ao = Math.abs(off); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + sign + pad(Math.floor(ao / 60)) + ":" + pad(ao % 60); };
+      const stages = [];
+      const coreMin = totalMin - deep - rem;
+      if (coreMin > 0) stages.push({ stage: "core", start_at: at(0), end_at: at(coreMin) });
+      if (deep > 0) stages.push({ stage: "deep", start_at: at(coreMin), end_at: at(coreMin + deep) });
+      if (rem > 0) stages.push({ stage: "rem", start_at: at(coreMin + deep), end_at: at(totalMin) });
+      if (!stages.length) stages.push({ stage: "unspecified", start_at: startAt, end_at: endAt });
+      const res = await api("/api/health/sleep", { method: "POST", body: JSON.stringify({ sessions: [{ start_at: startAt, end_at: endAt, stages: stages, source: "manual" }] }) });
+      if (res.rejected && res.rejected.length) {
+        if (out) out.textContent = "Not saved: " + res.rejected[0].error;
+      } else {
+        if (out) out.textContent = "Saved.";
+        loadHealth();
+      }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthWorkoutForm0 = $("#healthWorkoutForm");
+if (healthWorkoutForm0) {
+  healthWorkoutForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthWorkoutResult");
+    try {
+      const w = {
+        activity_type: f.elements.activity_type.value,
+        start_at: localIso(f.elements.start_at.value),
+        end_at: localIso(f.elements.end_at.value),
+        source: "manual"
+      };
+      if (f.elements.energy_kcal.value !== "") w.energy_kcal = Number(f.elements.energy_kcal.value);
+      if (f.elements.distance_m.value !== "") w.distance_m = Number(f.elements.distance_m.value);
+      if (f.elements.avg_heart_rate_bpm.value !== "") w.avg_heart_rate_bpm = Number(f.elements.avg_heart_rate_bpm.value);
+      const res = await api("/api/health/workouts", { method: "POST", body: JSON.stringify({ workouts: [w] }) });
+      if (res.rejected && res.rejected.length) {
+        if (out) out.textContent = "Not saved: " + res.rejected[0].error;
+      } else {
+        if (out) out.textContent = "Saved.";
+        loadHealth();
+      }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthCharsForm0 = $("#healthCharsForm");
+if (healthCharsForm0) {
+  healthCharsForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthCharsResult");
+    try {
+      const c = { wheelchair_use: !!f.elements.wheelchair_use.checked };
+      if (f.elements.date_of_birth.value) c.date_of_birth = f.elements.date_of_birth.value;
+      if (f.elements.biological_sex.value) c.biological_sex = f.elements.biological_sex.value;
+      if (f.elements.blood_type.value) c.blood_type = f.elements.blood_type.value;
+      await api("/api/health/characteristics", { method: "PUT", body: JSON.stringify(c) });
+      if (out) out.textContent = "Saved.";
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const appleXmlImport0 = $("#appleXmlImport");
+if (appleXmlImport0) {
+  appleXmlImport0.addEventListener("click", async () => {
+    const out = $("#appleXmlResult");
+    try {
+      let xml = "";
+      const fileEl = $("#appleXmlFile");
+      if (fileEl && fileEl.files && fileEl.files.length) {
+        xml = await fileEl.files[0].text();
+      } else {
+        const ta = $("#appleXmlText");
+        xml = ta ? ta.value : "";
+      }
+      if (!xml.trim()) throw new Error("Choose export.xml or paste XML first.");
+      if (out) out.textContent = "Importing...";
+      const res = await api("/api/health/import/apple-xml", { method: "POST", body: JSON.stringify({ xml: xml }) });
+      if (out) out.textContent = "Imported " + res.samples_inserted + " samples, " + res.sleep_sessions_inserted + " sleep sessions, " + res.workouts_inserted + " workouts (" + res.samples_skipped_duplicates + " duplicates skipped).";
+      loadHealth();
+      loadRings();
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthExportBtn0 = $("#healthExportBtn");
+if (healthExportBtn0) {
+  healthExportBtn0.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/health/export", { headers: { Authorization: "Bearer " + getToken() } });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Export failed");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "fitness-health.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) { /* surfaced via summary errors elsewhere */ }
+  });
+}
 
 /* ---------- init ---------- */
 async function boot() {

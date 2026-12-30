@@ -12,6 +12,7 @@
 pub mod auth;
 pub mod catalog;
 pub mod engine;
+pub mod health;
 pub mod import;
 pub mod model;
 pub mod performance;
@@ -34,6 +35,14 @@ pub use catalog::{
 pub use engine::{
     all_landmarks, generate_plan, volume_landmarks, weekly_volume, Experience, GeneratedPlan,
     Goal, GuidedSession, PlanRequest,
+};
+pub use health::{
+    add_days as health_add_days, all_days, all_kinds, apple_date_to_iso, canonical_activity_type,
+    daily_series, day_summary, kind_from_external, parse_apple_health_xml, parse_timestamp,
+    range_flags, summarize_kind, timestamp_date, trend_for_kind, validate_characteristics,
+    validate_sample, validate_sleep_session, validate_workout, Aggregation, AppleHealthImport,
+    DayHealthSummary, HealthCharacteristics, HealthFlag, HealthKind, HealthSample, HealthTrend,
+    HealthWorkout, KindInfo, KindSummary, SleepSession, SleepStage, SleepStageKind,
 };
 pub use import::parse_strong_hevy_csv;
 pub use model::{
