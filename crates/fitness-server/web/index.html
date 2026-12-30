@@ -257,6 +257,12 @@
     </div>
 
     <div class="card">
+      <h2>Insights</h2>
+      <p class="muted small">Sleep score, readiness, training load, blood-pressure protocol, glucose time-in-range and what changed — computed from your stored records with transparent formulas.</p>
+      <div id="healthInsights"><p class="muted">Loading insights...</p></div>
+    </div>
+
+    <div class="card">
       <h2>Log a reading</h2>
       <form id="healthSampleForm" class="grid-form">
         <label>Reading
@@ -276,10 +282,18 @@
             <option value="mindful_minutes">Mindful minutes</option>
             <option value="dietary_energy_kcal">Food energy (kcal)</option>
             <option value="hydration_ml">Water (mL)</option>
+            <option value="stress_score">Stress (1-99)</option>
+            <option value="state_of_mind_valence">State of mind (-1 to 1)</option>
+            <option value="basal_body_temperature_c">Basal body temp (C)</option>
+            <option value="cervical_mucus">Cervical mucus (1-4)</option>
+            <option value="pregnancy_test">Pregnancy test (0/1/2)</option>
+            <option value="progesterone_test">Progesterone test (0/1)</option>
+            <option value="perimenopause">Perimenopause state (0/1)</option>
+            <option value="menopause">Menopause state (0/1)</option>
           </select>
         </label>
         <label>When<input name="when" type="datetime-local" required></label>
-        <label>Value<input name="value" type="number" step="any" min="0" required></label>
+        <label>Value<input name="value" type="number" step="any" required></label>
         <label>Second value (diastolic for blood pressure)<input name="value2" type="number" step="any" min="0"></label>
         <label>Source
           <select name="source">
@@ -302,6 +316,7 @@
         <label>Wake<input name="end_at" type="datetime-local" required></label>
         <label>Deep minutes (optional)<input name="deep_min" type="number" min="0" step="1"></label>
         <label>REM minutes (optional)<input name="rem_min" type="number" min="0" step="1"></label>
+        <label class="check-row"><input type="checkbox" name="is_nap"> This is a nap (excluded from nightly scores)</label>
         <button class="primary" type="submit">Save sleep</button>
       </form>
       <p class="muted small" id="healthSleepResult"></p>
@@ -359,6 +374,124 @@
       <p class="muted small" id="healthCharsResult"></p>
     </div>
 
+
+    <div class="card">
+      <h2>Screening questionnaire (GAD-7 / PHQ-9)</h2>
+      <p class="muted small">Each item scored 0 (not at all) to 3 (nearly every day). Screening scores only — not a diagnosis.</p>
+      <form id="healthAssessmentForm" class="grid-form">
+        <label>Questionnaire
+          <select name="kind" id="assessmentKind">
+            <option value="gad7">GAD-7 anxiety (7 items)</option>
+            <option value="phq9">PHQ-9 depression (9 items)</option>
+          </select>
+        </label>
+        <label>When<input name="taken_at" type="datetime-local" required></label>
+        <div id="assessmentAnswers"></div>
+        <button class="primary" type="submit">Save screening</button>
+      </form>
+      <p class="muted small" id="healthAssessmentResult"></p>
+      <div id="assessmentList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Medications</h2>
+      <form id="healthMedicationForm" class="grid-form">
+        <label>Name<input name="name" required></label>
+        <label>Dose text<input name="dose_text" placeholder="e.g. 500 mg"></label>
+        <label>Daily times (HH:MM, comma separated)<input name="schedule" placeholder="08:00, 20:00"></label>
+        <button class="primary" type="submit">Add medication</button>
+      </form>
+      <p class="muted small" id="healthMedicationResult"></p>
+      <div id="medList"></div>
+      <h3 style="margin-top:14px">Log a dose</h3>
+      <form id="healthDoseForm" class="grid-form">
+        <label>Medication<select name="medication_id" id="doseMedication"></select></label>
+        <label>When<input name="taken_at" type="datetime-local" required></label>
+        <label class="check-row"><input type="checkbox" name="taken" checked> Taken (uncheck = missed)</label>
+        <button class="primary" type="submit">Save dose</button>
+      </form>
+      <p class="muted small" id="healthDoseResult"></p>
+      <div id="adherenceList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Lab results (manual)</h2>
+      <form id="healthLabForm" class="grid-form">
+        <label>Name<input name="name" required placeholder="e.g. HbA1c"></label>
+        <label>Value<input name="value" type="number" step="any" required></label>
+        <label>Unit<input name="unit" placeholder="e.g. %"></label>
+        <label>When<input name="taken_at" type="datetime-local" required></label>
+        <label>Reference min (optional)<input name="reference_min" type="number" step="any"></label>
+        <label>Reference max (optional)<input name="reference_max" type="number" step="any"></label>
+        <button class="primary" type="submit">Save lab</button>
+      </form>
+      <p class="muted small" id="healthLabResult"></p>
+      <div id="labList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Personal goals &amp; alerts</h2>
+      <form id="healthGoalForm" class="grid-form">
+        <label>Reading
+          <select name="kind">
+            <option value="steps">Steps</option>
+            <option value="resting_heart_rate_bpm">Resting heart rate</option>
+            <option value="hrv_rmssd_ms">HRV RMSSD</option>
+            <option value="spo2_percent">Blood oxygen</option>
+            <option value="blood_glucose_mmol_l">Blood glucose</option>
+            <option value="body_mass_kg">Body weight</option>
+            <option value="stress_score">Stress</option>
+            <option value="vo2_max_ml_kg_min">VO2 max</option>
+          </select>
+        </label>
+        <label>Target<input name="target" type="number" step="any" required></label>
+        <label>Direction
+          <select name="direction">
+            <option value="at_least">At least</option>
+            <option value="at_most">At most</option>
+            <option value="within">Within (±5%)</option>
+          </select>
+        </label>
+        <label>Alert below (optional)<input name="alert_low" type="number" step="any"></label>
+        <label>Alert above (optional)<input name="alert_high" type="number" step="any"></label>
+        <button class="primary" type="submit">Save goal</button>
+      </form>
+      <p class="muted small" id="healthGoalResult"></p>
+      <div id="goalList"></div>
+    </div>
+
+    <div class="card">
+      <h2>Sensor records (device import)</h2>
+      <p class="muted small">For ECG waveforms, audiograms, clinical records, continuous oxygen/respiratory/PPG data, camera movement tests and live heart-rate streams coming from devices or native shells. Payloads are stored verbatim with their provenance. Synthetic payloads stay labelled synthetic — they are test data, never presented as measurements.</p>
+      <form id="sensorRecordForm" class="grid-form">
+        <label>Record kind
+          <select name="record_kind">
+            <option value="ecg_waveform">ECG waveform</option>
+            <option value="audiogram">Audiogram</option>
+            <option value="clinical_record">Clinical record</option>
+            <option value="continuous_spo2">Continuous blood oxygen</option>
+            <option value="continuous_respiratory_rate">Continuous respiratory rate</option>
+            <option value="ppg_derived">PPG-derived metrics</option>
+            <option value="camera_movement_test">Camera movement test</option>
+            <option value="live_hr_stream">Live heart-rate stream</option>
+          </select>
+        </label>
+        <label>Provenance
+          <select name="provenance">
+            <option value="synthetic_test_payload">Synthetic test payload</option>
+            <option value="imported_record">Imported record</option>
+            <option value="manual_entry">Manual entry</option>
+            <option value="measured_device">Measured by device</option>
+          </select>
+        </label>
+        <label>From<input name="start_at" type="datetime-local" required></label>
+        <label>To<input name="end_at" type="datetime-local" required></label>
+        <label>Payload (JSON)<textarea name="payload" rows="4" required placeholder='{"samples": [...]}'></textarea></label>
+        <button class="primary" type="submit">Save sensor record</button>
+      </form>
+      <p class="muted small" id="sensorRecordResult"></p>
+    </div>
+
     <div class="card">
       <h2>Import Apple Health export</h2>
       <p class="muted small">Choose export.xml from your Apple Health archive, or paste its contents. Records go to your account only. Importing the same file twice skips duplicates.</p>
@@ -371,6 +504,7 @@
     <div class="card">
       <h2>Your readings</h2>
       <button id="healthExportBtn" type="button">Download health JSON</button>
+      <button id="clinicianReportBtn" type="button" style="margin-left:8px">Download clinician report (30 days)</button>
       <div id="healthRecent" style="margin-top:10px"><p class="muted">Loading recent readings...</p></div>
     </div>
   </section>

@@ -167,6 +167,18 @@ pub enum HealthKind {
     // Cycle records (codes)
     MenstruationFlow,
     OvulationTest,
+    // v0.8 logged domains: stress/mood, expanded cycle
+    Stress,
+    StateOfMind,
+    BasalBodyTemperature,
+    CervicalMucus,
+    SexualActivity,
+    Contraception,
+    PregnancyTest,
+    ProgesteroneTest,
+    Lactation,
+    Perimenopause,
+    Menopause,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -275,6 +287,17 @@ impl HealthKind {
             DietaryVitaminC => "dietary_vitamin_c_mg",
             MenstruationFlow => "menstruation_flow",
             OvulationTest => "ovulation_test",
+            Stress => "stress_score",
+            StateOfMind => "state_of_mind_valence",
+            BasalBodyTemperature => "basal_body_temperature_c",
+            CervicalMucus => "cervical_mucus",
+            SexualActivity => "sexual_activity",
+            Contraception => "contraception",
+            PregnancyTest => "pregnancy_test",
+            ProgesteroneTest => "progesterone_test",
+            Lactation => "lactation",
+            Perimenopause => "perimenopause",
+            Menopause => "menopause",
         }
     }
 
@@ -358,6 +381,17 @@ impl HealthKind {
             DietaryVitaminC => ki(*self, "Vitamin C", "mg", Sum, Some("HKQuantityTypeIdentifierDietaryVitaminC"), Some("NutritionRecord"), None, 0.0, 10_000.0),
             MenstruationFlow => ki(*self, "Menstruation flow (1=spotting..4=heavy)", "code", Latest, Some("HKCategoryTypeIdentifierMenstrualFlow"), Some("MenstruationFlowRecord"), None, 1.0, 4.0),
             OvulationTest => ki(*self, "Ovulation test (0=negative,1=positive)", "code", Latest, Some("HKCategoryTypeIdentifierOvulationTestResult"), Some("OvulationTestRecord"), None, 0.0, 1.0),
+            Stress => ki(*self, "Stress score (1-99)", "score", Average, None, None, Some("STRESS"), 1.0, 99.0),
+            StateOfMind => ki(*self, "State of mind valence (-1..1; label in note)", "1", Average, Some("HKCategoryTypeIdentifierStateOfMind"), None, Some("EMOTION"), -1.0, 1.0),
+            BasalBodyTemperature => ki(*self, "Basal body temperature", "degC", Average, None, Some("BasalBodyTemperatureRecord"), None, 30.0, 45.0),
+            CervicalMucus => ki(*self, "Cervical mucus (1=dry..4=clear)", "code", Latest, Some("HKCategoryTypeIdentifierCervicalMucusQuality"), Some("CervicalMucusRecord"), None, 1.0, 4.0),
+            SexualActivity => ki(*self, "Sexual activity (0/1)", "code", Latest, Some("HKCategoryTypeIdentifierSexualActivity"), Some("SexualActivityRecord"), None, 0.0, 1.0),
+            Contraception => ki(*self, "Contraception code", "code", Latest, None, None, None, 0.0, 10.0),
+            PregnancyTest => ki(*self, "Pregnancy test (0=negative,1=positive,2=not taken)", "code", Latest, None, Some("PregnancyTestRecord"), None, 0.0, 2.0),
+            ProgesteroneTest => ki(*self, "Progesterone test (0=negative,1=positive)", "code", Latest, None, None, None, 0.0, 1.0),
+            Lactation => ki(*self, "Lactation (0/1)", "code", Latest, None, None, None, 0.0, 1.0),
+            Perimenopause => ki(*self, "Perimenopause state (0/1)", "code", Latest, None, None, None, 0.0, 1.0),
+            Menopause => ki(*self, "Menopause state (0/1)", "code", Latest, None, None, None, 0.0, 1.0),
         }
     }
 }
@@ -385,6 +419,8 @@ pub fn all_kinds() -> Vec<HealthKind> {
         DietarySugar, DietarySodium, DietaryCaffeine, DietaryCalcium, DietaryIron,
         DietaryPotassium, DietaryVitaminC,
         MenstruationFlow, OvulationTest,
+        Stress, StateOfMind, BasalBodyTemperature, CervicalMucus, SexualActivity,
+        Contraception, PregnancyTest, ProgesteroneTest, Lactation, Perimenopause, Menopause,
     ]
 }
 
@@ -554,7 +590,7 @@ fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -
             "g/l" => Some((value * 5.55, value2.map(|x| x * 5.55))),
             _ => None,
         },
-        BodyTemperature | SkinTemperature | SleepingWristTemperature => match u.as_str() {
+        BodyTemperature | SkinTemperature | SleepingWristTemperature | BasalBodyTemperature => match u.as_str() {
             "degc" | "c" | "°c" | "celsius" => Some((value, value2)),
             "degf" | "f" | "°f" | "fahrenheit" => {
                 // Sleeping-wrist deviation has no absolute zero shift scale
@@ -695,6 +731,9 @@ pub struct SleepSession {
     pub end_at: String,
     #[serde(default)]
     pub stages: Vec<SleepStage>,
+    /// v0.8: true for daytime naps; naps are excluded from nightly sleep scores.
+    #[serde(default)]
+    pub is_nap: bool,
     #[serde(default)]
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -710,7 +749,7 @@ impl SleepSession {
                 return format!("ext:{}:{}", if self.source.is_empty() { "unknown" } else { &self.source }, sha256_hex(ext.as_bytes()));
             }
         }
-        sha256_hex(format!("{}|{}|{}|{}", self.start_at, self.end_at, self.source, self.stages.len()).as_bytes())
+        sha256_hex(format!("{}|{}|{}|{}|{}", self.start_at, self.end_at, self.source, self.stages.len(), self.is_nap).as_bytes())
     }
 
     pub fn minutes_for(&self, kinds: &[SleepStageKind]) -> f64 {
@@ -1822,6 +1861,7 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
             end_at,
             stages,
             source,
+            is_nap: false,
             external_id: None,
             note: String::new(),
         };
@@ -2042,6 +2082,7 @@ mod tests {
                 SleepStage { stage: SleepStageKind::Awake, start_at: "2026-12-30T06:10:00Z".into(), end_at: "2026-12-30T06:30:00Z".into() },
             ],
             source: "watch".to_string(),
+            is_nap: false,
             external_id: None,
             note: String::new(),
         };

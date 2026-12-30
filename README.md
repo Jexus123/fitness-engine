@@ -45,7 +45,8 @@ crates/fitness-core      pure Rust, no I/O — the engine
   routines.rs            starter routines (PPL, Upper/Lower, Full Body, 5x5) loadable as sessions
   sync.rs                per-profile SyncDoc, revision + field-level merge, pairing codes
   auth.rs                PBKDF2-HMAC-SHA256 password credentials, hashed session tokens, per-profile guard, passkey-ready credential store
-  health.rs              unified health domain: 70+ canonical kinds (Apple HealthKit / Health Connect / Huawei identifiers), unit conversion + ranges, sleep/workouts/characteristics, summaries, daily series, 90-vs-365d trends, reference-range flags, Apple Health export.xml parser
+  health.rs              unified health domain: 83 canonical kinds (Apple HealthKit / Health Connect / Huawei identifiers), unit conversion + ranges, sleep/workouts/characteristics, summaries, daily series, 90-vs-365d trends, reference-range flags, Apple Health export.xml parser
+  insights.rs            v0.8 derived health: own transparent sleep score/consistency/debt, personal baselines, readiness, training load, BP 7-day protocol, glucose time-in-range, mobility trends, sleep vitals, coverage, correlations, longevity categories (+ labelled unvalidated age-gap experiment), race predictor, hearing dose, body-composition/cycle analysis, rule insights, per-kind goals; logged domains (GAD-7/PHQ-9, medications/adherence, manual labs) and sensor-ready record contracts (ECG/audiogram/clinical/continuous SpO2+respiratory/PPG/camera tests/live-HR) with required provenance — synthetic payloads stay labelled, nothing claims live capture
   import.rs              Strong/Hevy CSV → session tree
 crates/fitness-server    Axum + SQLite single binary
   API + embedded PWA (account gate, Summary rings, Workout builder + rest timer,
@@ -122,6 +123,14 @@ PY
 - `GET /api/health/stats?kind=&end_date=` — per-kind summary, daily series, Apple-style 90-day vs prior-365-day trend, flags
 - `GET /api/health/export`, `POST /api/health/import/json` — health JSON export/import (also folded into `/api/export` + `/api/import/full`); re-imports are idempotent
 - `POST /api/health/import/apple-xml` — Apple Health `export.xml` import (raw XML body or JSON `{"xml": ...}`, up to 64 MiB): quantity/category records, blood-pressure correlations paired into one sample, sleep stages grouped into sessions, workouts with heart-rate statistics, activity summaries applied to your ring days; unknown/clinical types are counted and skipped, never invented
+- `GET /api/health/insights?date=` — v0.8 aggregate: sleep scores + consistency/debt, personal-baseline deviations, readiness with contributors and biggest drag, training load ratio/status, BP 7-day protocol (day 1 discarded), glucose time-in-range, mobility trend alerts, sleep-session vitals, coverage score, correlations (guarded, correlation-not-causation), longevity categories with drivers (+ clearly labelled own unvalidated age-gap experiment only with 3+ contributors), simplified generic race predictor, hearing dose, body-composition trends, cycle analysis incl. deviation notices + retrospective ovulation estimate, per-kind goal status/alerts, medication adherence, lab trends, sensor-record provenance counts
+- `GET /api/health/clinician-report?from=&to=&days=` — printable Markdown period report (vitals, BP protocol, glucose, sleep scores, workouts, screenings, medications/adherence, labs, goals/alerts)
+- `POST|GET /api/health/assessments`, `DELETE /api/health/assessments/{id}` — GAD-7/PHQ-9 screening records (server recomputes total/band; screening-not-diagnosis wording)
+- `POST|GET /api/health/medications`, `POST|GET /api/health/medication-doses`, `GET /api/health/medications/adherence?days=`, `DELETE .../{id}` — medication list with daily-dose schedules, taken/missed dose events, adherence %
+- `POST|GET /api/health/labs`, `DELETE /api/health/labs/{id}` — manual lab results with reference-range flags against the range supplied with each result
+- `POST|GET /api/health/sensor-records`, `DELETE /api/health/sensor-records/{id}` — sensor-ready contracts for `ecg_waveform`, `audiogram`, `clinical_record`, `continuous_spo2`, `continuous_respiratory_rate`, `ppg_derived`, `camera_movement_test`, `live_hr_stream`: payloads stored verbatim with required provenance (`measured_device|imported_record|manual_entry|synthetic_test_payload`); synthetic payloads can be tested end-to-end today and are never presented as measured readings, so native shells plug straight in later
+- `POST|GET /api/health/goals`, `DELETE /api/health/goals/{id}` — per-kind goals with personal alert thresholds over the fixed reference ranges
+- New kinds (83 total): `stress_score`, `state_of_mind_valence`, `basal_body_temperature_c`, expanded cycle codes (cervical mucus, sexual activity, contraception, pregnancy/progesterone tests, lactation, perimenopause, menopause); sleep sessions gain `is_nap` (naps excluded from nightly scores); all new domains fold into `/api/health/export`, `/api/export`, `/api/import/full`, `/api/health/import/json` and claim-legacy
 
 ## Test
 
@@ -139,7 +148,7 @@ stats and goal pacing, starter routines backed by the seed catalogue, sync
 field-level merge/conflicts/tombstones and pairing codes, Strong/Hevy CSV import,
 and accounts: PBKDF2 test vectors, register/login + duplicate/weak/unknown-email
 rules, hashed expiring session tokens, the per-profile isolation guard, and the
-passkey-ready credential store (binding, ownership, sign-count rollback), Strong/Hevy CSV import, and the health engine: kind-catalogue mappings for Apple/Health Connect/Huawei, unit conversions (distance/mass/glucose/temperature/SpO2/blood-pressure/energy), range validation, summaries and daily series, 90-vs-365-day trends, sleep totals/efficiency, reference-range flags, characteristics validation, and an Apple export.xml fixture (steps, heart rate, SpO2 fraction, blood-pressure correlation pairing, sleep-stage grouping, workout statistics, activity summaries, unknown-type counting, deterministic dedup ids).
+passkey-ready credential store (binding, ownership, sign-count rollback), Strong/Hevy CSV import, and the health engine: kind-catalogue mappings for Apple/Health Connect/Huawei, unit conversions (distance/mass/glucose/temperature/SpO2/blood-pressure/energy), range validation, summaries and daily series, 90-vs-365-day trends, sleep totals/efficiency, reference-range flags, characteristics validation, the v0.8 insights suite (sleep score/consistency/debt, baselines, readiness, training load, BP protocol discard-day-1, glucose TIR, mobility alerts, sleep vitals, correlations, longevity + age-gap guards, race/hearing/body-comp, cycle deviation + retrospective ovulation + post-menopause bleeding notice, GAD-7/PHQ-9 validation/bands, medication adherence, lab reference flags, sensor-record contract incl. provenance and synthetic labelling, per-kind goals, new-kind mappings/conversions), and an Apple export.xml fixture (steps, heart rate, SpO2 fraction, blood-pressure correlation pairing, sleep-stage grouping, workout statistics, activity summaries, unknown-type counting, deterministic dedup ids).
 
 ## Roadmap (honest remaining work)
 
@@ -153,8 +162,10 @@ passkey-ready credential store (binding, ownership, sign-count rollback), Strong
    Health Service Kit on OpenHarmony), interval-overlap dedup between devices
    (the server currently dedups exact ids/external ids, not overlapping
    intervals from different sources), characteristics parsing from Apple
-   exports, and ECG/audiogram/clinical-record handling (currently counted and
-   skipped). Nothing in the server claims live sensor capture.
+   exports. ECG/audiogram/clinical/continuous/PPG/camera/live-HR records are
+   now sensor-ready end to end (`/api/health/sensor-records`, provenance-
+   labelled, synthetic payloads testable today) — the native shells only
+   have to feed them. Nothing in the server claims live sensor capture yet.
 2. **Animated media** — the catalogue importer accepts media references; wiring the
    existing openGym WebP/MP4 library (from your clone) by reference is a hosting
    decision, not bundled here.

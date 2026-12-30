@@ -697,9 +697,74 @@ async function loadHealth() {
         if (ch.wheelchair_use != null) cf.elements.wheelchair_use.checked = !!ch.wheelchair_use;
       }
     } catch (e) { /* profile is optional */ }
+    try { await loadHealthInsights(); } catch (e) { /* insights optional */ }
+    try { await loadAssessmentList(); } catch (e) { /* optional */ }
+    try { await loadMedLists(); } catch (e) { /* optional */ }
+    try { await loadLabList(); } catch (e) { /* optional */ }
+    try { await loadGoalList(); } catch (e) { /* optional */ }
   } catch (e) {
     if (todayEl) todayEl.innerHTML = "<p class='muted'>" + esc(e.message) + "</p>";
   }
+}
+
+function fmtOpt(v, dec) { return v == null ? "not enough data" : Number(v).toFixed(dec == null ? 0 : dec); }
+async function loadHealthInsights() {
+  const el = $("#healthInsights");
+  if (!el) return;
+  const r = await api("/api/health/insights?date=" + today());
+  const rows = [];
+  if (r.sleep_score_latest) rows.push(["Sleep score (last night)", fmtOpt(r.sleep_score_latest.score) + "/100 · " + r.sleep_score_latest.label]);
+  if (r.sleep_consistency) rows.push(["Sleep debt (7 logged nights)", fmtOpt(r.sleep_consistency.sleep_debt_7d_min) + " min vs 8h target"]);
+  if (r.readiness) rows.push(["Readiness", r.readiness.score == null ? "not enough data" : fmtOpt(r.readiness.score) + "/100 · " + r.readiness.label + (r.readiness.biggest_drag ? " (biggest drag: " + r.readiness.biggest_drag + ")" : "")]);
+  if (r.training_load) rows.push(["Training load", r.training_load.status + (r.training_load.ratio != null ? " · ratio " + Number(r.training_load.ratio).toFixed(2) : "")]);
+  if (r.bp_protocol) rows.push(["Blood pressure 7-day protocol", r.bp_protocol.protocol_7d_avg_systolic != null ? Math.round(r.bp_protocol.protocol_7d_avg_systolic) + "/" + Math.round(r.bp_protocol.protocol_7d_avg_diastolic) + " mmHg (" + r.bp_protocol.days_with_readings + " days logged)" : r.bp_protocol.days_with_readings + " days logged"]);
+  if (r.glucose) rows.push(["Glucose time-in-range", r.glucose.in_range_percent == null ? "not enough readings" : fmtOpt(r.glucose.in_range_percent) + "% in 3.9-10.0 (" + r.glucose.readings + " readings)"]);
+  if (r.coverage) rows.push(["Data coverage (30d)", fmtOpt(r.coverage.overall_percent) + "% · sleep " + fmtOpt(r.coverage.sleep_percent) + "% · HRV " + fmtOpt(r.coverage.hrv_percent) + "%"]);
+  let html = rows.map((x) => "<div class='health-row'><span>" + esc(x[0]) + "</span><b>" + esc(x[1]) + "</b></div>").join("");
+  const bullets = r.insights || [];
+  if (bullets.length) {
+    html += "<p class='muted small' style='margin-top:10px'>Insights</p>" + bullets.map((b) => "<div class='health-row'><span>" + esc(b.severity) + "</span><b style='font-weight:400;text-align:right;max-width:70%'>" + esc(b.text) + "</b></div>").join("");
+  }
+  const cats = (r.longevity && r.longevity.categories) || [];
+  if (cats.length) {
+    html += "<p class='muted small' style='margin-top:10px'>Longevity categories (own transparent roll-up)</p>" + cats.map((c) => "<div class='health-row'><span>" + esc(c.name) + "</span><b>" + esc(c.score == null ? "not enough data" : fmtOpt(c.score) + "/100 · " + c.status) + "</b></div>").join("");
+    if (r.longevity.health_age_gap != null) html += "<p class='muted small'>Health-age gap experiment: " + esc(String(r.longevity.health_age_gap)) + " y (" + esc(r.longevity.gap_label) + ")</p>";
+  }
+  el.innerHTML = html || "<p class='muted'>Log some readings and insights will appear here.</p>";
+}
+async function loadAssessmentList() {
+  const el = $("#assessmentList"); if (!el) return;
+  const r = await api("/api/health/assessments");
+  const items = r.assessments || [];
+  el.innerHTML = items.length ? items.slice().reverse().slice(0, 5).map((a) => "<div class='health-row'><span>" + esc(a.kind.toUpperCase()) + " <span class='muted'>" + esc(String(a.taken_at || "").slice(0, 10)) + "</span></span><b>" + esc(a.total) + " · " + esc(a.band) + "</b></div>").join("") : "<p class='muted'>No screenings yet.</p>";
+}
+async function loadMedLists() {
+  const listEl = $("#medList");
+  const r = await api("/api/health/medications");
+  const meds = r.medications || [];
+  if (listEl) listEl.innerHTML = meds.length ? meds.map((m) => "<div class='health-row'><span>" + esc(m.name) + (m.dose_text ? " <span class='muted'>" + esc(m.dose_text) + "</span>" : "") + "</span><b>" + esc((m.schedule || []).join(", ")) + "</b></div>").join("") : "<p class='muted'>No medications yet.</p>";
+  const sel = $("#doseMedication");
+  if (sel) sel.innerHTML = meds.map((m) => "<option value='" + esc(m.id) + "'>" + esc(m.name) + "</option>").join("");
+  const adEl = $("#adherenceList");
+  if (adEl) {
+    try {
+      const a = await api("/api/health/medications/adherence?days=30");
+      const items = a.adherence || [];
+      adEl.innerHTML = items.length ? "<p class='muted small' style='margin-top:10px'>Adherence (30d)</p>" + items.map((x) => "<div class='health-row'><span>" + esc(x.medication) + "</span><b>" + esc(x.taken_doses) + "/" + esc(x.expected_doses) + (x.percent == null ? "" : " · " + fmtOpt(x.percent) + "%") + "</b></div>").join("") : "";
+    } catch (e) { adEl.innerHTML = ""; }
+  }
+}
+async function loadLabList() {
+  const el = $("#labList"); if (!el) return;
+  const r = await api("/api/health/labs");
+  const items = r.labs || [];
+  el.innerHTML = items.length ? items.slice().reverse().slice(0, 8).map((l) => "<div class='health-row'><span>" + esc(l.name) + " <span class='muted'>" + esc(String(l.taken_at || "").slice(0, 10)) + "</span></span><b>" + esc(l.value) + " " + esc(l.unit || "") + "</b></div>").join("") + (items.some((l) => l.note) ? "<p class='muted small'>" + items.filter((l) => l.note).map((l) => esc(l.note)).join(" · ") + "</p>" : "") : "<p class='muted'>No labs yet.</p>";
+}
+async function loadGoalList() {
+  const el = $("#goalList"); if (!el) return;
+  const r = await api("/api/health/goals");
+  const items = r.goals || [];
+  el.innerHTML = items.length ? items.map((g) => "<div class='health-row'><span>" + esc(String(g.kind).replace(/_/g, " ")) + "</span><b>" + esc(g.direction.replace(/_/g, " ")) + " " + esc(g.target) + "</b></div>").join("") : "<p class='muted'>No goals yet.</p>";
 }
 const healthSampleForm0 = $("#healthSampleForm");
 if (healthSampleForm0) {
@@ -750,7 +815,7 @@ if (healthSleepForm0) {
       if (deep > 0) stages.push({ stage: "deep", start_at: at(coreMin), end_at: at(coreMin + deep) });
       if (rem > 0) stages.push({ stage: "rem", start_at: at(coreMin + deep), end_at: at(totalMin) });
       if (!stages.length) stages.push({ stage: "unspecified", start_at: startAt, end_at: endAt });
-      const res = await api("/api/health/sleep", { method: "POST", body: JSON.stringify({ sessions: [{ start_at: startAt, end_at: endAt, stages: stages, source: "manual" }] }) });
+      const res = await api("/api/health/sleep", { method: "POST", body: JSON.stringify({ sessions: [{ start_at: startAt, end_at: endAt, stages: stages, source: "manual", is_nap: !!f.elements.is_nap.checked }] }) });
       if (res.rejected && res.rejected.length) {
         if (out) out.textContent = "Not saved: " + res.rejected[0].error;
       } else {
@@ -843,6 +908,141 @@ if (healthExportBtn0) {
     } catch (e) { /* surfaced via summary errors elsewhere */ }
   });
 }
+
+/* ---------- health v0.8 forms ---------- */
+function renderAssessmentAnswers() {
+  const box = $("#assessmentAnswers");
+  const kindEl = $("#assessmentKind");
+  if (!box || !kindEl) return;
+  const n = kindEl.value === "phq9" ? 9 : 7;
+  let html = "";
+  for (let i = 0; i < n; i++) {
+    html += "<label>Item " + (i + 1) + "<input name='a" + i + "' type='number' min='0' max='3' step='1' required></label>";
+  }
+  box.innerHTML = html;
+}
+const assessmentKindEl0 = $("#assessmentKind");
+if (assessmentKindEl0) assessmentKindEl0.addEventListener("change", renderAssessmentAnswers);
+renderAssessmentAnswers();
+const healthAssessmentForm0 = $("#healthAssessmentForm");
+if (healthAssessmentForm0) {
+  healthAssessmentForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthAssessmentResult");
+    try {
+      const need = f.elements.kind.value === "phq9" ? 9 : 7;
+      const answers = [];
+      for (let i = 0; i < need; i++) answers.push(Number(f.elements["a" + i].value));
+      const res = await api("/api/health/assessments", { method: "POST", body: JSON.stringify({ assessments: [{ kind: f.elements.kind.value, taken_at: localIso(f.elements.taken_at.value), answers: answers, source: "manual" }] }) });
+      if (res.rejected && res.rejected.length) { if (out) out.textContent = "Not saved: " + res.rejected[0].error; }
+      else { if (out) out.textContent = "Saved — screening score only, not a diagnosis."; loadAssessmentList(); loadHealthInsights(); }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthMedicationForm0 = $("#healthMedicationForm");
+if (healthMedicationForm0) {
+  healthMedicationForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthMedicationResult");
+    try {
+      const schedule = f.elements.schedule.value.split(",").map((x) => x.trim()).filter(Boolean);
+      const res = await api("/api/health/medications", { method: "POST", body: JSON.stringify({ medications: [{ name: f.elements.name.value, dose_text: f.elements.dose_text.value, schedule: schedule, source: "manual" }] }) });
+      if (res.rejected && res.rejected.length) { if (out) out.textContent = "Not saved: " + res.rejected[0].error; }
+      else { if (out) out.textContent = "Saved."; loadMedLists(); }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthDoseForm0 = $("#healthDoseForm");
+if (healthDoseForm0) {
+  healthDoseForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthDoseResult");
+    try {
+      const medId = f.elements.medication_id.value;
+      const res = await api("/api/health/medication-doses", { method: "POST", body: JSON.stringify({ medication_doses: [{ medication_id: medId, taken_at: localIso(f.elements.taken_at.value), taken: !!f.elements.taken.checked, source: "manual" }] }) });
+      if (res.rejected && res.rejected.length) { if (out) out.textContent = "Not saved: " + res.rejected[0].error; }
+      else { if (out) out.textContent = "Saved."; loadMedLists(); }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthLabForm0 = $("#healthLabForm");
+if (healthLabForm0) {
+  healthLabForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthLabResult");
+    try {
+      const lab = { name: f.elements.name.value, value: Number(f.elements.value.value), unit: f.elements.unit.value, taken_at: localIso(f.elements.taken_at.value), source: "manual" };
+      if (f.elements.reference_min.value !== "") lab.reference_min = Number(f.elements.reference_min.value);
+      if (f.elements.reference_max.value !== "") lab.reference_max = Number(f.elements.reference_max.value);
+      const res = await api("/api/health/labs", { method: "POST", body: JSON.stringify({ labs: [lab] }) });
+      if (res.rejected && res.rejected.length) { if (out) out.textContent = "Not saved: " + res.rejected[0].error; }
+      else { if (out) out.textContent = "Saved."; loadLabList(); }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const healthGoalForm0 = $("#healthGoalForm");
+if (healthGoalForm0) {
+  healthGoalForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#healthGoalResult");
+    try {
+      const goal = { kind: f.elements.kind.value, target: Number(f.elements.target.value), direction: f.elements.direction.value };
+      if (f.elements.alert_low.value !== "") goal.alert_low = Number(f.elements.alert_low.value);
+      if (f.elements.alert_high.value !== "") goal.alert_high = Number(f.elements.alert_high.value);
+      const res = await api("/api/health/goals", { method: "POST", body: JSON.stringify({ goals: [goal] }) });
+      if (res.rejected && res.rejected.length) { if (out) out.textContent = "Not saved: " + res.rejected[0].error; }
+      else { if (out) out.textContent = "Saved."; loadGoalList(); }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const sensorRecordForm0 = $("#sensorRecordForm");
+if (sensorRecordForm0) {
+  sensorRecordForm0.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    const out = $("#sensorRecordResult");
+    try {
+      let payload;
+      try { payload = JSON.parse(f.elements.payload.value); } catch (e) { throw new Error("Payload must be valid JSON."); }
+      const rec = {
+        record_kind: f.elements.record_kind.value,
+        provenance: f.elements.provenance.value,
+        start_at: localIso(f.elements.start_at.value),
+        end_at: localIso(f.elements.end_at.value),
+        source: "pwa_import",
+        payload: payload
+      };
+      const res = await api("/api/health/sensor-records", { method: "POST", body: JSON.stringify({ records: [rec] }) });
+      if (res.rejected && res.rejected.length) { if (out) out.textContent = "Not saved: " + res.rejected[0].error; }
+      else { if (out) out.textContent = "Saved with provenance '" + rec.provenance + "'."; }
+    } catch (e) { if (out) out.textContent = e.message; }
+  });
+}
+const clinicianReportBtn0 = $("#clinicianReportBtn");
+if (clinicianReportBtn0) {
+  clinicianReportBtn0.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/health/clinician-report?days=30", { headers: { Authorization: "Bearer " + getToken() } });
+      if (!res.ok) throw new Error("Report failed");
+      const text = await res.text();
+      const blob = new Blob([text], { type: "text/markdown" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "clinician-report.md";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) { /* surfaced elsewhere */ }
+  });
+}
+
 
 /* ---------- init ---------- */
 async function boot() {

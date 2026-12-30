@@ -22,6 +22,9 @@ use fitness_core::{
     summarize_kind, timestamp_date, trend_for_kind, validate_characteristics, validate_sample,
     validate_sleep_session, validate_workout, HealthCharacteristics, HealthKind, HealthSample,
     HealthWorkout, SleepSession,
+    build_insights, validate_assessment, validate_dose, validate_goal, validate_lab,
+    validate_medication, validate_sensor_record, HealthGoal, LabResult, Medication,
+    MedicationDose, MentalAssessment, SensorRecord, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -374,6 +377,10 @@ async fn claim_legacy_handler(State(db): State<AppState>, headers: HeaderMap) ->
         "DELETE FROM health_characteristics WHERE profile_id=?1 AND EXISTS (SELECT 1 FROM health_characteristics WHERE profile_id=?2)",
         params![user.id, legacy],
     );
+    for t in ["health_assessments", "medications", "medication_doses", "health_labs", "sensor_records", "health_goals"] {
+        let sql = format!("DELETE FROM {} WHERE profile_id=?1 AND id IN (SELECT id FROM {} WHERE profile_id=?2)", t, t);
+        let _ = conn.execute(&sql, params![user.id, legacy]);
+    }
     let bw = conn.execute("UPDATE body_weights SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let act = conn.execute("UPDATE activities SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let sync = conn.execute("UPDATE sync_docs SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
@@ -382,9 +389,17 @@ async fn claim_legacy_handler(State(db): State<AppState>, headers: HeaderMap) ->
     let hsleeps = conn.execute("UPDATE health_sleep_sessions SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let hworkouts = conn.execute("UPDATE health_workouts SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
     let hchars = conn.execute("UPDATE health_characteristics SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let mut claimed_extra = json!({});
+    for t in ["health_assessments", "medications", "medication_doses", "health_labs", "sensor_records", "health_goals"] {
+        let sql = format!("UPDATE {} SET profile_id=?1 WHERE profile_id=?2", t);
+        claimed_extra[t] = json!(conn.execute(&sql, params![user.id, legacy]).unwrap_or(0));
+    }
     Ok(Json(json!({
         "claimed": {"sessions": sess, "body_weights": bw, "activities": act, "sync_docs": sync,
-                    "health_samples": hsamples, "sleep_sessions": hsleeps, "health_workouts": hworkouts, "characteristics": hchars},
+                    "health_samples": hsamples, "sleep_sessions": hsleeps, "health_workouts": hworkouts, "characteristics": hchars,
+                    "assessments": claimed_extra["health_assessments"], "medications": claimed_extra["medications"],
+                    "medication_doses": claimed_extra["medication_doses"], "labs": claimed_extra["health_labs"],
+                    "sensor_records": claimed_extra["sensor_records"], "goals": claimed_extra["health_goals"]},
         "profile_id": user.id,
     })))
 }
@@ -534,7 +549,7 @@ async fn health(State(db): State<AppState>) -> Json<Value> {
     let exercises: i64 = conn.query_row("SELECT COUNT(*) FROM exercises", [], |r| r.get(0)).unwrap_or(0);
     let users: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
     Json(json!({
-        "ok": true, "service": "fitness", "version": "0.4.0",
+        "ok": true, "service": "fitness", "version": "0.8.0",
         "exercises": exercises, "routines": starter_routines().len(), "users": users,
         "health_kinds": all_kinds().len(),
         "health": "unified health engine (samples/sleep/workouts/characteristics per profile); catalogue at GET /api/health/types",
@@ -1154,7 +1169,7 @@ async fn export_handler(State(db): State<AppState>, headers: HeaderMap) -> Resul
     let conn = db.conn.lock().unwrap();
     let user = auth_user(&conn, &headers)?;
     Ok(Json(json!({
-        "version": "0.4.0",
+        "version": "0.8.0",
         "exported_at": chrono_today(),
         "profile_id": user.id,
         "exercises": load_catalog(&conn),
@@ -1165,6 +1180,12 @@ async fn export_handler(State(db): State<AppState>, headers: HeaderMap) -> Resul
         "sleep_sessions": load_health_sleep(&conn, &user.id),
         "health_workouts": load_health_workouts(&conn, &user.id),
         "characteristics": load_health_characteristics(&conn, &user.id),
+        "assessments": load_assessments(&conn, &user.id),
+        "medications": load_medications(&conn, &user.id),
+        "medication_doses": load_medication_doses(&conn, &user.id),
+        "labs": load_labs(&conn, &user.id),
+        "sensor_records": load_sensor_records(&conn, &user.id),
+        "goals": load_goals(&conn, &user.id),
     })))
 }
 
@@ -1218,7 +1239,7 @@ async fn import_full_handler(
     let arr = |key: &str| -> Vec<Value> {
         v.get(key).and_then(|x| x.as_array()).cloned().unwrap_or_default()
     };
-    let mut counts = json!({"exercises": 0, "sessions": 0, "activities": 0, "body_weights": 0, "health_samples": 0, "sleep_sessions": 0, "health_workouts": 0, "characteristics": 0});
+    let mut counts = json!({"exercises": 0, "sessions": 0, "activities": 0, "body_weights": 0, "health_samples": 0, "sleep_sessions": 0, "health_workouts": 0, "characteristics": 0, "assessments": 0, "medications": 0, "medication_doses": 0, "labs": 0, "sensor_records": 0, "goals": 0});
     for item in arr("exercises") {
         if let Ok(ex) = serde_json::from_value::<Exercise>(item) {
             if upsert_exercise(&conn, &ex).is_ok() {
@@ -1271,6 +1292,20 @@ async fn import_full_handler(
     {
         let out = apply_workout_batch(&conn, &user.id, &json!({"health_workouts": arr("health_workouts")}));
         counts["health_workouts"] = json!(out.accepted);
+    }
+    {
+        let out = apply_assessment_batch(&conn, &user.id, &json!({"assessments": arr("assessments")}));
+        counts["assessments"] = json!(out.accepted);
+        let out = apply_medication_batch(&conn, &user.id, &json!({"medications": arr("medications")}));
+        counts["medications"] = json!(out.accepted);
+        let out = apply_dose_batch(&conn, &user.id, &json!({"medication_doses": arr("medication_doses")}));
+        counts["medication_doses"] = json!(out.accepted);
+        let out = apply_lab_batch(&conn, &user.id, &json!({"labs": arr("labs")}));
+        counts["labs"] = json!(out.accepted);
+        let out = apply_sensor_batch(&conn, &user.id, &json!({"sensor_records": arr("sensor_records")}));
+        counts["sensor_records"] = json!(out.accepted);
+        let out = apply_goal_batch(&conn, &user.id, &json!({"goals": arr("goals")}));
+        counts["goals"] = json!(out.accepted);
     }
     if let Some(c) = v.get("characteristics") {
         if !c.is_null() {
@@ -1366,7 +1401,7 @@ fn load_health_samples(conn: &Connection, profile_id: &str) -> Vec<HealthSample>
 
 fn load_health_sleep(conn: &Connection, profile_id: &str) -> Vec<SleepSession> {
     let mut stmt = conn
-        .prepare("SELECT id,start_at,end_at,source,external_id,note,stages_json FROM health_sleep_sessions WHERE profile_id=?1 ORDER BY start_at, id")
+        .prepare("SELECT id,start_at,end_at,source,external_id,note,stages_json,is_nap FROM health_sleep_sessions WHERE profile_id=?1 ORDER BY start_at, id")
         .expect("prepare health_sleep_sessions");
     let rows = stmt
         .query_map(params![profile_id], |row| {
@@ -1376,6 +1411,7 @@ fn load_health_sleep(conn: &Connection, profile_id: &str) -> Vec<SleepSession> {
                 start_at: row.get(1)?,
                 end_at: row.get(2)?,
                 stages: serde_json::from_str(&stages_json).unwrap_or_default(),
+                is_nap: row.get::<_, i64>(7).unwrap_or(0) != 0,
                 source: row.get(3)?,
                 external_id: row.get(4)?,
                 note: row.get(5)?,
@@ -1462,8 +1498,8 @@ fn insert_health_sleep(conn: &Connection, profile_id: &str, s: &SleepSession) ->
         return Ok(false);
     }
     conn.execute(
-        "INSERT INTO health_sleep_sessions (profile_id,id,start_at,end_at,source,external_id,note,stages_json,dedup_key) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-        params![profile_id, id, s.start_at, s.end_at, s.source, s.external_id, s.note, serde_json::to_string(&s.stages).unwrap_or_else(|_| "[]".into()), dedup],
+        "INSERT INTO health_sleep_sessions (profile_id,id,start_at,end_at,source,external_id,note,stages_json,dedup_key,is_nap) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        params![profile_id, id, s.start_at, s.end_at, s.source, s.external_id, s.note, serde_json::to_string(&s.stages).unwrap_or_else(|_| "[]".into()), dedup, if s.is_nap { 1 } else { 0 }],
     )
     .map(|_| true)
     .map_err(|e| e.to_string())
@@ -1565,13 +1601,389 @@ fn apply_workout_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchO
     out
 }
 
+// ---------- v0.8 typed JSON tables (assessments/medications/doses/labs/sensor records/goals) ----------
+
+fn load_typed<T: serde::de::DeserializeOwned>(conn: &Connection, table: &str, profile_id: &str) -> Vec<T> {
+    let sql = format!("SELECT data_json FROM {} WHERE profile_id=?1 ORDER BY sort_at, id", table);
+    let mut stmt = conn.prepare(&sql).expect("prepare typed table");
+    let rows = stmt.query_map(params![profile_id], |row| row.get::<_, String>(0)).expect("query typed table");
+    rows.filter_map(|r| r.ok()).filter_map(|d| serde_json::from_str::<T>(&d).ok()).collect()
+}
+
+fn load_assessments(conn: &Connection, profile_id: &str) -> Vec<MentalAssessment> { load_typed(conn, "health_assessments", profile_id) }
+fn load_medications(conn: &Connection, profile_id: &str) -> Vec<Medication> { load_typed(conn, "medications", profile_id) }
+fn load_medication_doses(conn: &Connection, profile_id: &str) -> Vec<MedicationDose> { load_typed(conn, "medication_doses", profile_id) }
+fn load_labs(conn: &Connection, profile_id: &str) -> Vec<LabResult> { load_typed(conn, "health_labs", profile_id) }
+fn load_sensor_records(conn: &Connection, profile_id: &str) -> Vec<SensorRecord> { load_typed(conn, "sensor_records", profile_id) }
+fn load_goals(conn: &Connection, profile_id: &str) -> Vec<HealthGoal> { load_typed(conn, "health_goals", profile_id) }
+
+fn insert_typed<T: serde::Serialize>(conn: &Connection, table: &str, profile_id: &str, id: &str, dedup: &str, sort_at: &str, value: &T) -> Result<bool, String> {
+    let dup_sql = format!("SELECT COUNT(*) FROM {} WHERE profile_id=?1 AND (id=?2 OR dedup_key=?3)", table);
+    let dup: i64 = conn.query_row(&dup_sql, params![profile_id, id, dedup], |r| r.get(0)).unwrap_or(0);
+    if dup > 0 { return Ok(false); }
+    let ins_sql = format!("INSERT INTO {} (profile_id,id,dedup_key,sort_at,data_json) VALUES (?1,?2,?3,?4,?5)", table);
+    conn.execute(&ins_sql, params![profile_id, id, dedup, sort_at, serde_json::to_string(value).unwrap_or_else(|_| "{}".into())])
+        .map(|_| true).map_err(|e| e.to_string())
+}
+
+fn apply_typed_batch<T>(
+    conn: &Connection,
+    profile_id: &str,
+    v: &Value,
+    keys: &[&str],
+    table: &str,
+    prefix: &str,
+    validate: impl Fn(T) -> Result<T, String>,
+    get_id: impl Fn(&T) -> String,
+    set_id: impl Fn(&mut T, String),
+    dedup_of: impl Fn(&T) -> String,
+    sort_of: impl Fn(&T) -> String,
+) -> BatchOutcome
+where
+    T: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let mut out = BatchOutcome { accepted: 0, skipped_duplicates: 0, rejected: Vec::new() };
+    for (index, item) in batch_items(v, keys).into_iter().enumerate() {
+        match serde_json::from_value::<T>(item.clone()) {
+            Ok(raw) => match validate(raw) {
+                Ok(mut rec) => {
+                    let dedup = dedup_of(&rec);
+                    let id = health_row_id(prefix, &get_id(&rec), &dedup);
+                    set_id(&mut rec, id.clone());
+                    match insert_typed(conn, table, profile_id, &id, &dedup, &sort_of(&rec), &rec) {
+                        Ok(true) => out.accepted += 1,
+                        Ok(false) => out.skipped_duplicates += 1,
+                        Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+                    }
+                }
+                Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+            },
+            Err(e) => out.rejected.push(json!({"index": index, "error": e.to_string()})),
+        }
+    }
+    out
+}
+
+fn apply_assessment_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    apply_typed_batch(conn, profile_id, v, &["assessments", "mental_assessments"], "health_assessments", "asm",
+        validate_assessment, |r| r.id.clone(), |r, id| r.id = id, |r| r.dedup_key(), |r| r.taken_at.clone())
+}
+fn apply_medication_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    apply_typed_batch(conn, profile_id, v, &["medications"], "medications", "med",
+        validate_medication, |r| r.id.clone(), |r, id| r.id = id, |r| r.dedup_key(), |r| r.name.clone())
+}
+fn apply_dose_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    apply_typed_batch(conn, profile_id, v, &["medication_doses", "doses"], "medication_doses", "dose",
+        validate_dose, |r| r.id.clone(), |r, id| r.id = id, |r| r.dedup_key(), |r| r.taken_at.clone())
+}
+fn apply_lab_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    apply_typed_batch(conn, profile_id, v, &["labs", "lab_results"], "health_labs", "lab",
+        validate_lab, |r| r.id.clone(), |r, id| r.id = id, |r| r.dedup_key(), |r| r.taken_at.clone())
+}
+fn apply_sensor_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    apply_typed_batch(conn, profile_id, v, &["sensor_records", "records"], "sensor_records", "sen",
+        validate_sensor_record, |r| r.id.clone(), |r, id| r.id = id, |r| r.dedup_key(), |r| r.start_at.clone())
+}
+fn apply_goal_batch(conn: &Connection, profile_id: &str, v: &Value) -> BatchOutcome {
+    apply_typed_batch(conn, profile_id, v, &["goals", "health_goals"], "health_goals", "goal",
+        validate_goal, |r| r.id.clone(), |r, id| r.id = id, |r| r.dedup_key(), |r| r.kind.clone())
+}
+
+fn delete_typed(conn: &Connection, table: &str, profile_id: &str, id: &str) -> Result<bool, (StatusCode, Json<Value>)> {
+    let sql = format!("DELETE FROM {} WHERE profile_id=?1 AND id=?2", table);
+    match conn.execute(&sql, params![profile_id, id]) {
+        Ok(n) if n > 0 => Ok(true),
+        Ok(_) => Ok(false),
+        Err(e) => Err(err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+    }
+}
+
+fn batch_json(out: &BatchOutcome) -> Json<Value> {
+    Json(json!({"accepted": out.accepted, "skipped_duplicates": out.skipped_duplicates, "rejected": out.rejected}))
+}
+
+async fn post_health_assessments(State(db): State<AppState>, headers: HeaderMap, Json(v): Json<Value>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(batch_json(&apply_assessment_batch(&conn, &user.id, &v)))
+}
+async fn list_health_assessments(State(db): State<AppState>, headers: HeaderMap)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"assessments": load_assessments(&conn, &user.id)})))
+}
+async fn delete_health_assessment(State(db): State<AppState>, headers: HeaderMap, Path(id): Path<String>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    if !delete_typed(&conn, "health_assessments", &user.id, &id)? { return Err(err(StatusCode::NOT_FOUND, "assessment not found")); }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn post_health_medications(State(db): State<AppState>, headers: HeaderMap, Json(v): Json<Value>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(batch_json(&apply_medication_batch(&conn, &user.id, &v)))
+}
+async fn list_health_medications(State(db): State<AppState>, headers: HeaderMap)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"medications": load_medications(&conn, &user.id)})))
+}
+async fn delete_health_medication(State(db): State<AppState>, headers: HeaderMap, Path(id): Path<String>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    if !delete_typed(&conn, "medications", &user.id, &id)? { return Err(err(StatusCode::NOT_FOUND, "medication not found")); }
+    Ok(Json(json!({"deleted": id})))
+}
+
+#[derive(Deserialize)]
+struct AdherenceQuery { days: Option<i64> }
+
+async fn medications_adherence(State(db): State<AppState>, headers: HeaderMap, Query(q): Query<AdherenceQuery>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let days = q.days.unwrap_or(30).clamp(1, 366);
+    let today = chrono_today();
+    let as_of = fitness_core::model::date_to_day_number(&today).unwrap_or(0);
+    let ad = fitness_core::adherence(&load_medications(&conn, &user.id), &load_medication_doses(&conn, &user.id), as_of, days);
+    Ok(Json(json!({"days": days, "as_of": today, "adherence": ad})))
+}
+
+async fn post_health_doses(State(db): State<AppState>, headers: HeaderMap, Json(v): Json<Value>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(batch_json(&apply_dose_batch(&conn, &user.id, &v)))
+}
+async fn list_health_doses(State(db): State<AppState>, headers: HeaderMap)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"medication_doses": load_medication_doses(&conn, &user.id)})))
+}
+async fn delete_health_dose(State(db): State<AppState>, headers: HeaderMap, Path(id): Path<String>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    if !delete_typed(&conn, "medication_doses", &user.id, &id)? { return Err(err(StatusCode::NOT_FOUND, "dose not found")); }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn post_health_labs(State(db): State<AppState>, headers: HeaderMap, Json(v): Json<Value>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(batch_json(&apply_lab_batch(&conn, &user.id, &v)))
+}
+async fn list_health_labs(State(db): State<AppState>, headers: HeaderMap)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let mut labs = load_labs(&conn, &user.id);
+    for l in &mut labs { l.note = if l.note.is_empty() { l.flag().unwrap_or_default() } else { l.note.clone() }; }
+    Ok(Json(json!({"labs": labs})))
+}
+async fn delete_health_lab(State(db): State<AppState>, headers: HeaderMap, Path(id): Path<String>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    if !delete_typed(&conn, "health_labs", &user.id, &id)? { return Err(err(StatusCode::NOT_FOUND, "lab not found")); }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn post_health_sensor_records(State(db): State<AppState>, headers: HeaderMap, Json(v): Json<Value>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(batch_json(&apply_sensor_batch(&conn, &user.id, &v)))
+}
+async fn list_health_sensor_records(State(db): State<AppState>, headers: HeaderMap)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({
+        "sensor_records": load_sensor_records(&conn, &user.id),
+        "record_kinds": SENSOR_RECORD_KINDS,
+        "provenances": SENSOR_PROVENANCES,
+        "note": "records are stored verbatim with their provenance; synthetic_test_payload entries are test data, never measured readings",
+    })))
+}
+async fn delete_health_sensor_record(State(db): State<AppState>, headers: HeaderMap, Path(id): Path<String>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    if !delete_typed(&conn, "sensor_records", &user.id, &id)? { return Err(err(StatusCode::NOT_FOUND, "sensor record not found")); }
+    Ok(Json(json!({"deleted": id})))
+}
+
+async fn post_health_goals(State(db): State<AppState>, headers: HeaderMap, Json(v): Json<Value>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(batch_json(&apply_goal_batch(&conn, &user.id, &v)))
+}
+async fn list_health_goals(State(db): State<AppState>, headers: HeaderMap)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"goals": load_goals(&conn, &user.id)})))
+}
+async fn delete_health_goal(State(db): State<AppState>, headers: HeaderMap, Path(id): Path<String>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    if !delete_typed(&conn, "health_goals", &user.id, &id)? { return Err(err(StatusCode::NOT_FOUND, "goal not found")); }
+    Ok(Json(json!({"deleted": id})))
+}
+
+#[derive(Deserialize)]
+struct InsightsQuery { date: Option<String> }
+
+async fn health_insights_handler(State(db): State<AppState>, headers: HeaderMap, Query(q): Query<InsightsQuery>)
+    -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let samples = load_health_samples(&conn, &user.id);
+    let sleeps = load_health_sleep(&conn, &user.id);
+    let workouts = load_health_workouts(&conn, &user.id);
+    let chars = load_health_characteristics(&conn, &user.id);
+    let today = chrono_today();
+    let report = build_insights(
+        &samples, &sleeps, &workouts, chars.as_ref(),
+        &load_assessments(&conn, &user.id),
+        &load_medications(&conn, &user.id),
+        &load_medication_doses(&conn, &user.id),
+        &load_labs(&conn, &user.id),
+        &load_goals(&conn, &user.id),
+        Some(q.date.as_deref().unwrap_or(&today)),
+    );
+    let mut v = serde_json::to_value(&report).unwrap_or(Value::Null);
+    let sensors = load_sensor_records(&conn, &user.id);
+    let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
+    let mut by_prov: BTreeMap<String, usize> = BTreeMap::new();
+    let mut synthetic = 0usize;
+    for r in &sensors {
+        *by_kind.entry(r.record_kind.clone()).or_insert(0) += 1;
+        *by_prov.entry(r.provenance.clone()).or_insert(0) += 1;
+        if r.is_synthetic() { synthetic += 1; }
+    }
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert("version".into(), json!("0.8.0"));
+        obj.insert("sensor_records".into(), json!({
+            "total": sensors.len(),
+            "by_kind": by_kind,
+            "by_provenance": by_prov,
+            "synthetic_count": synthetic,
+            "note": "sensor-contract records stored with provenance; synthetic entries are test payloads, not measured readings",
+        }));
+    }
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct ClinicianQuery { from: Option<String>, to: Option<String>, days: Option<i64> }
+
+async fn clinician_report_handler(State(db): State<AppState>, headers: HeaderMap, Query(q): Query<ClinicianQuery>)
+    -> Result<Response, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let to_date = q.to.clone().unwrap_or_else(chrono_today);
+    let to_day = fitness_core::model::date_to_day_number(&to_date).unwrap_or(0);
+    let days = q.days.unwrap_or(30).clamp(1, 366);
+    let from_date = q.from.clone().unwrap_or_else(|| fitness_core::model::day_number_to_date(to_day - days + 1));
+    let in_range = |d: &str| d >= from_date.as_str() && d <= to_date.as_str();
+    let samples: Vec<HealthSample> = load_health_samples(&conn, &user.id).into_iter()
+        .filter(|s| s.start_at.get(..10).map(|d| in_range(d)).unwrap_or(false)).collect();
+    let sleeps: Vec<SleepSession> = load_health_sleep(&conn, &user.id).into_iter()
+        .filter(|s| timestamp_date(&s.end_at).map(|d| in_range(&d)).unwrap_or(false)).collect();
+    let workouts: Vec<HealthWorkout> = load_health_workouts(&conn, &user.id).into_iter()
+        .filter(|w| w.start_at.get(..10).map(|d| in_range(d)).unwrap_or(false)).collect();
+    let assessments = load_assessments(&conn, &user.id);
+    let meds = load_medications(&conn, &user.id);
+    let doses = load_medication_doses(&conn, &user.id);
+    let labs: Vec<LabResult> = load_labs(&conn, &user.id).into_iter()
+        .filter(|l| l.taken_at.get(..10).map(|d| in_range(d)).unwrap_or(false)).collect();
+    let goals = load_goals(&conn, &user.id);
+    let bp = fitness_core::bp_protocol(&samples);
+    let tir = fitness_core::glucose_tir(&samples);
+    let scores = fitness_core::sleep_scores(&sleeps);
+    let ad = fitness_core::adherence(&meds, &doses, to_day, days);
+    let mut out = String::new();
+    out.push_str("# Clinician health report\n\n");
+    out.push_str(&format!("Period: {} to {} ({} days)\nProfile: {}\nGenerated by fitness-engine v0.8.0 from stored records. Wellness summaries only — not a diagnosis.\n\n", from_date, to_date, days, user.id));
+    out.push_str("## Vitals summary (stored samples)\n\n");
+    let mut by_kind: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for s in &samples { by_kind.entry(s.kind.as_str().to_string()).or_default().push(s.value); }
+    if by_kind.is_empty() { out.push_str("- no samples in period\n\n"); }
+    for (k, vals) in &by_kind {
+        let avg = vals.iter().sum::<f64>() / vals.len() as f64;
+        let mn = vals.iter().copied().fold(f64::MAX, f64::min);
+        let mx = vals.iter().copied().fold(f64::MIN, f64::max);
+        out.push_str(&format!("- {}: n={}, avg {:.2}, min {:.2}, max {:.2}\n", k, vals.len(), avg, mn, mx));
+    }
+    out.push_str("\n## Blood pressure (7-day home protocol from stored cuff readings)\n\n");
+    out.push_str(&format!("- days with readings: {}\n- protocol 7-day average (day 1 discarded): {:?}/{:?} mmHg\n- last 7d avg: {:?}/{:?}\n- last 30d avg: {:?}/{:?}\n- morning avg systolic: {:?}, evening: {:?}\n",
+        bp.days_with_readings, bp.protocol_7d_avg_systolic, bp.protocol_7d_avg_diastolic,
+        bp.avg_last_7d_systolic, bp.avg_last_7d_diastolic, bp.avg_last_30d_systolic, bp.avg_last_30d_diastolic,
+        bp.morning_avg_systolic, bp.evening_avg_systolic));
+    out.push_str("\n## Glucose\n\n");
+    out.push_str(&format!("- readings: {}, time-in-range 3.9-10.0 mmol/L: {:?}% (below {:?}%, above {:?}%), mean {:?} mmol/L, CV {:?}%\n",
+        tir.readings, tir.in_range_percent, tir.below_percent, tir.above_percent, tir.mean_mmol_l, tir.cv_percent));
+    out.push_str("\n## Sleep\n\n");
+    if scores.is_empty() { out.push_str("- no sleep sessions in period\n"); }
+    for sc in &scores {
+        if sc.is_nap { out.push_str(&format!("- {} nap: {:.0} min asleep\n", sc.date, sc.asleep_minutes)); }
+        else { out.push_str(&format!("- {} {}: score {:?}/100 ({}, {:.0} min asleep, {:.0} min awake)\n", sc.date, sc.date, sc.score, sc.label, sc.asleep_minutes, sc.awake_minutes)); }
+    }
+    out.push_str("\n## Workouts\n\n");
+    if workouts.is_empty() { out.push_str("- none logged in period\n"); }
+    for w in &workouts {
+        out.push_str(&format!("- {} {} {}..{} avg HR {:?}\n", w.start_at, w.activity_type, w.start_at, w.end_at, w.avg_heart_rate_bpm));
+    }
+    out.push_str("\n## Mental-health screening assessments (screening, not diagnosis)\n\n");
+    if assessments.is_empty() { out.push_str("- none recorded\n"); }
+    for a in &assessments {
+        out.push_str(&format!("- {} {}: total {}/{} ({})\n", a.taken_at, a.kind.to_uppercase(), a.total, if a.kind == "phq9" { 27 } else { 21 }, a.band));
+    }
+    out.push_str("\n## Medications and adherence\n\n");
+    if meds.is_empty() { out.push_str("- no medications recorded\n"); }
+    for a in &ad {
+        out.push_str(&format!("- {}: taken {} of {} scheduled doses in {} days ({:?}%)\n", a.medication, a.taken_doses, a.expected_doses, a.days, a.percent));
+    }
+    out.push_str("\n## Lab results\n\n");
+    if labs.is_empty() { out.push_str("- none in period\n"); }
+    for l in &labs {
+        let flag = l.flag().map(|f| format!(" — {}", f)).unwrap_or_default();
+        out.push_str(&format!("- {} {}: {:.3} {}{}\n", l.taken_at, l.name, l.value, l.unit, flag));
+    }
+    out.push_str("\n## Goals and alerts\n\n");
+    let statuses = fitness_core::evaluate_goals(&goals, &samples);
+    if goals.is_empty() { out.push_str("- no per-kind goals set\n"); }
+    for st in &statuses {
+        out.push_str(&format!("- {} {} target {} {}: current {:?}, met {:?}{}\n", st.kind, st.direction, st.target, st.unit, st.current, st.met,
+            st.alert.as_ref().map(|a| format!(" — ALERT: {}", a)).unwrap_or_default()));
+    }
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/markdown; charset=utf-8"));
+    headers.insert(header::CONTENT_DISPOSITION, header::HeaderValue::from_static("attachment; filename=clinician-report.md"));
+    Ok((headers, out).into_response())
+}
+
+
 async fn health_types_handler() -> Json<Value> {
     let kinds: Vec<Value> = all_kinds()
         .iter()
         .map(|k| serde_json::to_value(k.info()).unwrap_or(Value::Null))
         .collect();
     Json(json!({
-        "version": "0.4.0",
+        "version": "0.8.0",
         "count": kinds.len(),
         "kinds": kinds,
         "contract": "canonical kind + unit are enforced by the server after conversion; apple/health_connect/huawei give the external identifiers native shells map from",
@@ -1850,13 +2262,19 @@ async fn health_export_handler(
     let conn = db.conn.lock().unwrap();
     let user = auth_user(&conn, &headers)?;
     Ok(Json(json!({
-        "version": "0.4.0",
+        "version": "0.8.0",
         "exported_at": chrono_today(),
         "profile_id": user.id,
         "health_samples": load_health_samples(&conn, &user.id),
         "sleep_sessions": load_health_sleep(&conn, &user.id),
         "health_workouts": load_health_workouts(&conn, &user.id),
         "characteristics": load_health_characteristics(&conn, &user.id),
+        "assessments": load_assessments(&conn, &user.id),
+        "medications": load_medications(&conn, &user.id),
+        "medication_doses": load_medication_doses(&conn, &user.id),
+        "labs": load_labs(&conn, &user.id),
+        "sensor_records": load_sensor_records(&conn, &user.id),
+        "goals": load_goals(&conn, &user.id),
     })))
 }
 
@@ -1870,6 +2288,12 @@ async fn health_import_json_handler(
     let samples = apply_sample_batch(&conn, &user.id, &v);
     let sleeps = apply_sleep_batch(&conn, &user.id, &v);
     let workouts = apply_workout_batch(&conn, &user.id, &v);
+    let assessments = apply_assessment_batch(&conn, &user.id, &v);
+    let medications = apply_medication_batch(&conn, &user.id, &v);
+    let doses = apply_dose_batch(&conn, &user.id, &v);
+    let labs = apply_lab_batch(&conn, &user.id, &v);
+    let sensors = apply_sensor_batch(&conn, &user.id, &v);
+    let goals = apply_goal_batch(&conn, &user.id, &v);
     let characteristics_saved = match v.get("characteristics") {
         Some(c) if !c.is_null() => match serde_json::from_value::<HealthCharacteristics>(c.clone()).and_then(|raw| {
             validate_characteristics(raw).map_err(|e| serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))
@@ -1890,6 +2314,12 @@ async fn health_import_json_handler(
         "sleep_sessions": {"accepted": sleeps.accepted, "skipped_duplicates": sleeps.skipped_duplicates, "rejected": sleeps.rejected},
         "workouts": {"accepted": workouts.accepted, "skipped_duplicates": workouts.skipped_duplicates, "rejected": workouts.rejected},
         "characteristics_saved": characteristics_saved,
+        "assessments": {"accepted": assessments.accepted, "skipped_duplicates": assessments.skipped_duplicates, "rejected": assessments.rejected},
+        "medications": {"accepted": medications.accepted, "skipped_duplicates": medications.skipped_duplicates, "rejected": medications.rejected},
+        "medication_doses": {"accepted": doses.accepted, "skipped_duplicates": doses.skipped_duplicates, "rejected": doses.rejected},
+        "labs": {"accepted": labs.accepted, "skipped_duplicates": labs.skipped_duplicates, "rejected": labs.rejected},
+        "sensor_records": {"accepted": sensors.accepted, "skipped_duplicates": sensors.skipped_duplicates, "rejected": sensors.rejected},
+        "goals": {"accepted": goals.accepted, "skipped_duplicates": goals.skipped_duplicates, "rejected": goals.rejected},
     })))
 }
 
@@ -2158,6 +2588,7 @@ async fn main() {
             start_at TEXT NOT NULL, end_at TEXT NOT NULL,
             source TEXT NOT NULL DEFAULT '', external_id TEXT, note TEXT NOT NULL DEFAULT '',
             stages_json TEXT NOT NULL DEFAULT '[]', dedup_key TEXT NOT NULL DEFAULT '',
+            is_nap INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(profile_id, id));
          CREATE INDEX IF NOT EXISTS idx_health_sleep_profile ON health_sleep_sessions(profile_id, start_at);
          CREATE TABLE IF NOT EXISTS health_workouts (
@@ -2169,7 +2600,31 @@ async fn main() {
             PRIMARY KEY(profile_id, id));
          CREATE INDEX IF NOT EXISTS idx_health_workouts_profile ON health_workouts(profile_id, start_at);
          CREATE TABLE IF NOT EXISTS health_characteristics (
-            profile_id TEXT PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}');",
+            profile_id TEXT PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}');
+         CREATE TABLE IF NOT EXISTS health_assessments (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL, dedup_key TEXT NOT NULL DEFAULT '',
+            sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_health_assessments_profile ON health_assessments(profile_id, sort_at);
+         CREATE TABLE IF NOT EXISTS medications (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL, dedup_key TEXT NOT NULL DEFAULT '',
+            sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_medications_profile ON medications(profile_id, sort_at);
+         CREATE TABLE IF NOT EXISTS medication_doses (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL, dedup_key TEXT NOT NULL DEFAULT '',
+            sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_medication_doses_profile ON medication_doses(profile_id, sort_at);
+         CREATE TABLE IF NOT EXISTS health_labs (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL, dedup_key TEXT NOT NULL DEFAULT '',
+            sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_health_labs_profile ON health_labs(profile_id, sort_at);
+         CREATE TABLE IF NOT EXISTS sensor_records (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL, dedup_key TEXT NOT NULL DEFAULT '',
+            sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_sensor_records_profile ON sensor_records(profile_id, sort_at);
+         CREATE TABLE IF NOT EXISTS health_goals (
+            profile_id TEXT NOT NULL DEFAULT 'local', id TEXT NOT NULL, dedup_key TEXT NOT NULL DEFAULT '',
+            sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
+         CREATE INDEX IF NOT EXISTS idx_health_goals_profile ON health_goals(profile_id, sort_at);",
     )
     .expect("create schema");
     // Migrate DBs created before the media list existed.
@@ -2217,6 +2672,11 @@ async fn main() {
              ALTER TABLE activities_new RENAME TO activities;",
         )
         .expect("migrate activities to per-profile PK");
+    }
+    // v0.8 migration: sleep nap flag on pre-v0.8 databases.
+    if !table_column_names(&conn, "health_sleep_sessions").iter().any(|c| c == "is_nap") {
+        conn.execute("ALTER TABLE health_sleep_sessions ADD COLUMN is_nap INTEGER NOT NULL DEFAULT 0", [])
+            .expect("add health_sleep_sessions.is_nap");
     }
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM exercises", [], |r| r.get(0)).unwrap_or(0);
     if count == 0 {
@@ -2289,6 +2749,21 @@ async fn main() {
         .route("/api/health/export", get(health_export_handler))
         .route("/api/health/import/json", post(health_import_json_handler))
         .route("/api/health/import/apple-xml", post(apple_xml_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)))
+        .route("/api/health/insights", get(health_insights_handler))
+        .route("/api/health/clinician-report", get(clinician_report_handler))
+        .route("/api/health/assessments", get(list_health_assessments).post(post_health_assessments))
+        .route("/api/health/assessments/{id}", delete(delete_health_assessment))
+        .route("/api/health/medications/adherence", get(medications_adherence))
+        .route("/api/health/medications", get(list_health_medications).post(post_health_medications))
+        .route("/api/health/medications/{id}", delete(delete_health_medication))
+        .route("/api/health/medication-doses", get(list_health_doses).post(post_health_doses))
+        .route("/api/health/medication-doses/{id}", delete(delete_health_dose))
+        .route("/api/health/labs", get(list_health_labs).post(post_health_labs))
+        .route("/api/health/labs/{id}", delete(delete_health_lab))
+        .route("/api/health/sensor-records", get(list_health_sensor_records).post(post_health_sensor_records))
+        .route("/api/health/sensor-records/{id}", delete(delete_health_sensor_record))
+        .route("/api/health/goals", get(list_health_goals).post(post_health_goals))
+        .route("/api/health/goals/{id}", delete(delete_health_goal))
         .with_state(db);
 
     let port = std::env::var("FITNESS_PORT").unwrap_or_else(|_| "8080".to_string());

@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod engine;
 pub mod health;
 pub mod import;
+pub mod insights;
 pub mod model;
 pub mod performance;
 pub mod progress;
@@ -67,4 +68,17 @@ pub use routines::{routine_session, starter_routine, starter_routines, RoutineDa
 pub use sync::{
     generate_pairing_code, merge_docs, merge_field_level, merge_json, pairing_code_matches,
     SyncConflict, SyncDoc,
+};
+
+pub use insights::{
+    adherence, assessment_band, bp_protocol, build_insights, correlations, cycle_analysis, evaluate_goals,
+    glucose_tir, hearing_dose, lab_trends, longevity, mobility_trends, personal_baselines,
+    race_predictor, readiness, rule_insights, sleep_consistency, sleep_score_for, sleep_scores,
+    sleep_vitals, training_load, validate_assessment, validate_dose, validate_goal, validate_lab,
+    validate_medication, validate_sensor_record, Adherence, Baseline, BpProtocol, BodyCompTrend,
+    Correlation, Coverage, CycleAnalysis, GlucoseTir, GoalStatus, HealthGoal, HearingDose,
+    Insight, InsightsReport, LabResult, LabTrend, LongevityCategory, LongevityReport, Medication,
+    MedicationDose, MentalAssessment, MobilityTrend, OvulationEstimate, RacePrediction,
+    RacePredictor, Readiness, ReadinessContributor, SensorRecord, SleepConsistency, SleepScore,
+    SleepVitals, TrainingLoad, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS,
 };
