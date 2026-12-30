@@ -89,3 +89,22 @@ button.primary { background: var(--move); color: #fff; width: 100%; padding: 13p
 .session-row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #2c2c2e; }
 .session-row:last-child { border-bottom: none; }
 @media (prefers-reduced-motion: reduce) { .ring { transition: none; } button { transition: none; } }
+
+.heatmap { display: grid; grid-template-columns: repeat(53, 1fr); gap: 2px; margin-bottom: 8px; }
+.heat-cell { aspect-ratio: 1; border-radius: 2px; background: #2c2c2e; min-height: 4px; }
+.heat-1 { background: #4d1020; } .heat-2 { background: #8f1d3d; } .heat-3 { background: #fa114f; } .heat-4 { background: #92e100; }
+.muscle-mode h3 { margin-top: 12px; }
+.muscle-chip { display: inline-block; background: var(--card2); border-radius: 980px; padding: 6px 12px; margin: 0 6px 6px 0; font-size: 13px; text-transform: capitalize; }
+.guided-current { background: var(--card2); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+.guided-current .g-name { font-size: 22px; font-weight: 700; }
+.guided-inputs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+.guided-actions { display: flex; flex-direction: column; gap: 8px; }
+.guided-actions button.primary { width: 100%; }
+.routine-day-row, .session-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.routine-day-row { justify-content: space-between; background: var(--card2); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+.session-row { flex-wrap: wrap; }
+.session-row input[type=date] { width: auto; padding: 6px 8px; font-size: 13px; }
+.ex-thumb { width: 44px; height: 44px; object-fit: cover; border-radius: 10px; flex: none; background: var(--card2); }
+.exercise-row .ex-main { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.bw-row, .curve-row, .balance-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #2c2c2e; font-size: 14px; flex-wrap: wrap; }
+.bw-row:last-child, .curve-row:last-child, .balance-row:last-child { border-bottom: none; }

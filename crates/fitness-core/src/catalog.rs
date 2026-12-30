@@ -1,4 +1,4 @@
-use crate::model::{Equipment, Exercise, Muscle};
+use crate::model::{Equipment, Exercise, MediaRef, Muscle};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -23,6 +23,12 @@ struct OpenGymRaw {
     description: String,
     #[serde(default)]
     instructions: Vec<String>,
+    #[serde(default, rename = "gifUrl")]
+    gif_url: Option<String>,
+    #[serde(default)]
+    image: Option<String>,
+    #[serde(default)]
+    image_url: Option<String>,
 }
 
 /// Parse one exercise in openGym's catalogue JSON shape
@@ -46,6 +52,29 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
     if instructions.is_empty() && !raw.description.trim().is_empty() {
         instructions.push(raw.description.trim().to_string());
     }
+    // Media by reference: explicit gif/image fields win; otherwise the
+    // standard openGym checkout layout (catalogue/media/still|clip/<id>.*)
+    // is referenced so a hosted openGym clone can serve the animations.
+    let mut media: Vec<MediaRef> = Vec::new();
+    if let Some(g) = &raw.gif_url {
+        if !g.trim().is_empty() {
+            media.push(MediaRef::new("animation", g.trim()));
+        }
+    }
+    for img in [&raw.image, &raw.image_url] {
+        if let Some(u) = img {
+            if !u.trim().is_empty() {
+                let r = MediaRef::new("image", u.trim());
+                if !media.contains(&r) {
+                    media.push(r);
+                }
+            }
+        }
+    }
+    if media.is_empty() {
+        media = opengym_media_refs(&raw.id);
+    }
+    let media_ref = media.first().map(|m| m.url.clone());
     Ok(Exercise {
         id: raw.id,
         name: raw.name,
@@ -56,8 +85,67 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
         category: raw.category,
         instructions,
         custom: false,
-        media_ref: None,
+        media_ref,
+        media,
     })
+}
+
+/// Media references for an exercise id in an openGym checkout layout:
+/// catalogue/media/still/<id>.webp and catalogue/media/clip/<id>.mp4.
+/// References only — serve the checkout (or a copy of its media tree)
+/// under FITNESS_MEDIA_BASE_URL to make them playable.
+pub fn opengym_media_refs(exercise_id: &str) -> Vec<MediaRef> {
+    vec![
+        MediaRef::new("still", format!("catalogue/media/still/{}.webp", exercise_id)),
+        MediaRef::new("clip", format!("catalogue/media/clip/{}.mp4", exercise_id)),
+    ]
+}
+
+/// All distinct media urls for an exercise (media list plus legacy media_ref).
+pub fn exercise_media_urls(ex: &Exercise) -> Vec<String> {
+    let mut out: Vec<String> = ex.media.iter().map(|m| m.url.clone()).collect();
+    if let Some(r) = &ex.media_ref {
+        if !out.contains(r) {
+            out.push(r.clone());
+        }
+    }
+    out
+}
+
+fn join_media_url(base: &str, url: &str) -> String {
+    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") || base.is_empty() {
+        return url.to_string();
+    }
+    format!("{}/{}", base.trim_end_matches('/'), url.trim_start_matches('/'))
+}
+
+/// Rewrite relative media urls of one exercise onto a base url (e.g. the
+/// served openGym checkout). Returns how many urls were rewritten.
+pub fn apply_media_base_to_exercise(ex: &mut Exercise, base: &str) -> usize {
+    if base.trim().is_empty() {
+        return 0;
+    }
+    let mut n = 0usize;
+    for m in ex.media.iter_mut() {
+        let joined = join_media_url(base, &m.url);
+        if joined != m.url {
+            m.url = joined;
+            n += 1;
+        }
+    }
+    if let Some(r) = &ex.media_ref {
+        let joined = join_media_url(base, r);
+        if joined != *r {
+            ex.media_ref = Some(joined);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Rewrite relative media urls for a whole catalogue onto a base url.
+pub fn apply_media_base(catalog: &mut [Exercise], base: &str) -> usize {
+    catalog.iter_mut().map(|e| apply_media_base_to_exercise(e, base)).sum()
 }
 
 pub fn import_opengym_many(texts: &[String]) -> (Vec<Exercise>, Vec<String>) {
@@ -113,6 +201,7 @@ fn ex(id: &str, name: &str, primary: Muscle, secondary: Vec<Muscle>, equipment: 
         instructions: vec![instruction.to_string()],
         custom: false,
         media_ref: None,
+        media: Vec::new(),
     }
 }
 
@@ -176,5 +265,28 @@ mod tests {
         let stub = r#"{"id":"0004","variantOf":"5266"}"#;
         let err = import_opengym_json(stub).expect_err("stub must be skipped");
         assert!(err.contains("variant stub"), "unexpected error: {}", err);
+    }
+
+    #[test]
+    fn media_refs_by_reference_and_base_join() {
+        // No explicit media fields: standard openGym checkout layout by reference.
+        let json = r#"{"id":"0001","name":"3/4 sit-up","bodyPart":"waist","equipment":"body weight","target":"abs","instructions":["Lie flat."]}"#;
+        let e = import_opengym_json(json).expect("import");
+        let urls = exercise_media_urls(&e);
+        assert!(urls.contains(&"catalogue/media/still/0001.webp".to_string()), "{:?}", urls);
+        assert!(urls.contains(&"catalogue/media/clip/0001.mp4".to_string()), "{:?}", urls);
+        // Explicit gifUrl wins and is a single animation reference.
+        let gif = r#"{"id":"x1","name":"Gif Ex","bodyPart":"chest","equipment":"body weight","target":"chest","gifUrl":"https://cdn.example/x.gif","instructions":[]}"#;
+        let g = import_opengym_json(gif).expect("import gif");
+        assert_eq!(g.media.len(), 1);
+        assert_eq!(g.media[0].kind, "animation");
+        assert_eq!(g.media_ref.as_deref(), Some("https://cdn.example/x.gif"));
+        // Base join: relative rewritten, absolute untouched, empty base is a no-op.
+        let mut cat = vec![e, g];
+        assert_eq!(apply_media_base(&mut cat, ""), 0);
+        let n = apply_media_base(&mut cat, "https://files.example/og/");
+        assert_eq!(n, 3); // 2 media urls + media_ref on the first exercise; the absolute gif is untouched
+        assert!(exercise_media_urls(&cat[0]).contains(&"https://files.example/og/catalogue/media/clip/0001.mp4".to_string()));
+        assert!(exercise_media_urls(&cat[1]).contains(&"https://cdn.example/x.gif".to_string()));
     }
 }

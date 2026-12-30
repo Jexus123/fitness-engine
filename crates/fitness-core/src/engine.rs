@@ -2,6 +2,7 @@ use crate::model::{
     Block, Equipment, ExecutionMode, Exercise, Muscle, Session, SetLocation, WorkoutSet,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +226,7 @@ pub fn generate_plan(catalog: &[Exercise], req: &PlanRequest) -> GeneratedPlan {
                         duration_sec: None,
                         distance_m: None,
                         rpe: None,
+                        rir: None,
                         kind: crate::model::SetKind::Working,
                         done: false,
                         notes: String::new(),
@@ -391,6 +393,11 @@ impl GuidedSession {
 
     /// Mark the current set done (optionally recording its weight/reps) and advance.
     pub fn complete_current(&mut self, weight_kg: Option<f64>, reps: Option<u32>) -> Option<SetLocation> {
+        self.complete_current_full(weight_kg, reps, None)
+    }
+
+    /// Mark the current set done, recording weight/reps/RIR, and advance.
+    pub fn complete_current_full(&mut self, weight_kg: Option<f64>, reps: Option<u32>, rir: Option<f64>) -> Option<SetLocation> {
         let loc = self.current()?;
         if let Some(set) = self.session.get_set_mut(loc) {
             set.done = true;
@@ -400,9 +407,52 @@ impl GuidedSession {
             if let Some(r) = reps {
                 set.reps = Some(r);
             }
+            if let Some(v) = rir {
+                set.rir = Some(v);
+            }
         }
         self.index += 1;
         Some(loc)
+    }
+
+    /// Skip the current set without marking it done, and advance.
+    pub fn skip_current(&mut self) -> Option<SetLocation> {
+        let loc = self.current()?;
+        self.index += 1;
+        Some(loc)
+    }
+
+    /// JSON snapshot for clients (server/PWA/native shells): the session,
+    /// the execution order, where we are, and the current set with its
+    /// per-exercise rest time.
+    pub fn snapshot(&self) -> Value {
+        let current = self.current().and_then(|loc| {
+            let entry = &self.session.blocks[loc.block].exercises[loc.exercise];
+            let set = &entry.sets[loc.set];
+            Some(json!({
+                "block": loc.block,
+                "exercise": loc.exercise,
+                "set": loc.set,
+                "set_number": loc.set + 1,
+                "exercise_id": entry.exercise_id,
+                "name": entry.name,
+                "weight_kg": set.weight_kg,
+                "reps": set.reps,
+                "duration_sec": set.duration_sec,
+                "rir": set.rir,
+                "rpe": set.rpe,
+                "rest_sec": entry.rest_sec,
+                "kind": set.kind,
+            }))
+        });
+        json!({
+            "session": self.session,
+            "order": self.order,
+            "index": self.index,
+            "current": current,
+            "progress": { "done": self.index.min(self.order.len()), "total": self.order.len() },
+            "finished": self.is_finished(),
+        })
     }
 }
 
@@ -465,7 +515,7 @@ mod tests {
             "bench-press",
             "Bench Press",
             vec![
-                WorkoutSet { weight_kg: None, reps: Some(8), duration_sec: None, distance_m: None, rpe: None, kind: crate::model::SetKind::Working, done: false, notes: String::new() },
+                WorkoutSet { weight_kg: None, reps: Some(8), duration_sec: None, distance_m: None, rpe: None, rir: None, kind: crate::model::SetKind::Working, done: false, notes: String::new() },
                 WorkoutSet::working(0.0, 8),
             ],
         );
@@ -481,5 +531,27 @@ mod tests {
         assert_eq!(vol[&Muscle::Chest], 1);
         let lm = volume_landmarks(Muscle::Chest);
         assert!(lm.mev <= lm.mav && lm.mav <= lm.mrv);
+    }
+
+    #[test]
+    fn guided_skip_rir_and_snapshot() {
+        let mut cur = Session::new("c", "Today", "2026-12-30");
+        let b = cur.add_block("Main", ExecutionMode::Sequential);
+        cur.add_exercise(b, "bench-press", "Bench Press", vec![WorkoutSet::working(80.0, 8), WorkoutSet::working(80.0, 8)]);
+        cur.blocks[b].exercises[0].rest_sec = Some(120);
+        let mut guided = GuidedSession::new(cur);
+        let snap = guided.snapshot();
+        assert_eq!(snap["progress"]["total"], 2);
+        assert_eq!(snap["current"]["name"], "Bench Press");
+        assert_eq!(snap["current"]["rest_sec"], 120);
+        assert_eq!(snap["current"]["set_number"], 1);
+        guided.skip_current();
+        assert_eq!(guided.session.get_set(SetLocation { block: 0, exercise: 0, set: 0 }).expect("set").done, false);
+        guided.complete_current_full(Some(82.5), Some(7), Some(1.0));
+        let set = guided.session.get_set(SetLocation { block: 0, exercise: 0, set: 1 }).expect("set");
+        assert!(set.done);
+        assert_eq!(set.rir, Some(1.0));
+        assert!(guided.is_finished());
+        assert!(guided.snapshot()["finished"].as_bool().unwrap());
     }
 }

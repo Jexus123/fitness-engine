@@ -5,6 +5,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 let builder = [];
 let restTimer = null;
 let restRemaining = 90;
+let guided = null;
+let editingId = null;
 
 async function api(path, options) {
   const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, options || {}));
@@ -119,11 +121,13 @@ async function loadExercises() {
   const data = await api("/api/exercises?" + params.toString());
   const list = $("#exerciseList");
   if (!data.exercises.length) { list.innerHTML = "<p class='muted'>No exercises match.</p>"; return; }
-  list.innerHTML = data.exercises.slice(0, 60).map((ex, i) =>
-    "<div class='exercise-row'><div><div class='ex-name'>" + esc(ex.name) + "</div><div class='ex-meta'>" +
-    esc(ex.primary) + " - " + esc(equipLabel(ex)) + (ex.custom ? " - custom" : "") + "</div></div>" +
-    "<button type='button' data-add='" + i + "'>Add</button></div>"
-  ).join("");
+  list.innerHTML = data.exercises.slice(0, 60).map((ex, i) => {
+    const mediaUrl = (ex.media && ex.media[0] && ex.media[0].url) || ex.media_ref || "";
+    const thumb = mediaUrl ? "<img class='ex-thumb' src='" + esc(mediaUrl) + "' alt='' loading='lazy'>" : "";
+    return "<div class='exercise-row'><div class='ex-main'>" + thumb + "<div><div class='ex-name'>" + esc(ex.name) + "</div><div class='ex-meta'>" +
+      esc(ex.primary) + " - " + esc(equipLabel(ex)) + (ex.custom ? " - custom" : "") + "</div></div></div>" +
+      "<button type='button' data-add='" + i + "'>Add</button></div>";
+  }).join("");
   list._items = data.exercises;
 }
 $("#exerciseList").addEventListener("click", (ev) => {
@@ -167,23 +171,153 @@ $("#builderList").addEventListener("click", (ev) => {
 $("#finishSession").addEventListener("click", async () => {
   if (!builder.length) { $("#saveResult").textContent = "Add at least one exercise first."; return; }
   const title = $("#sessionTitle").value.trim() || "Workout";
+  const wasEditing = editingId;
   const session = {
-    id: "web-" + Date.now(),
+    id: wasEditing || ("web-" + Date.now()),
     title: title,
     date: today(),
     blocks: [{ name: "Main", mode: { mode: "sequential" }, exercises: builder.map((e) => ({
       exercise_id: e.exercise_id, name: e.name,
-      sets: e.sets.map((s) => ({ weight_kg: s.weight_kg === "" ? null : Number(s.weight_kg), reps: s.reps === "" ? null : Number(s.reps), kind: "working", done: true }))
+      sets: e.sets.map((s) => ({ weight_kg: s.weight_kg === "" || s.weight_kg == null ? null : Number(s.weight_kg), reps: s.reps === "" || s.reps == null ? null : Number(s.reps), rir: s.rir === "" || s.rir == null ? null : Number(s.rir), kind: "working", done: true }))
     })) }],
     completed: true, notes: ""
   };
   try {
-    const data = await api("/api/sessions", { method: "POST", body: JSON.stringify(session) });
-    let msg = "Session saved.";
+    const data = wasEditing
+      ? await api("/api/sessions/" + encodeURIComponent(wasEditing), { method: "PUT", body: JSON.stringify(session) })
+      : await api("/api/sessions", { method: "POST", body: JSON.stringify(session) });
+    editingId = null;
+    let msg = wasEditing ? "Session updated." : "Session saved.";
     if (data.prs && data.prs.length) msg += " New PRs: " + data.prs.map((p) => p.exercise_name + " (" + p.kind + " " + Number(p.best).toFixed(1) + ")").join(", ");
     $("#saveResult").textContent = msg;
     builder = []; renderBuilder(); loadProgress();
   } catch (e) { $("#saveResult").textContent = e.message; }
+});
+
+
+/* ---------- guided sessions ---------- */
+function builderSessionObject() {
+  if (!builder.length) return null;
+  return {
+    id: "guided-" + Date.now(),
+    title: $("#sessionTitle").value.trim() || "Workout",
+    date: today(),
+    blocks: [{ name: "Main", mode: { mode: "sequential" }, exercises: builder.map((e) => ({
+      exercise_id: e.exercise_id, name: e.name,
+      sets: e.sets.map((s) => ({
+        weight_kg: s.weight_kg === "" || s.weight_kg == null ? null : Number(s.weight_kg),
+        reps: s.reps === "" || s.reps == null ? null : Number(s.reps),
+        rir: s.rir === "" || s.rir == null ? null : Number(s.rir),
+        kind: "working", done: false
+      }))
+    })) }],
+    completed: false, notes: ""
+  };
+}
+function renderGuided() {
+  if (!guided) return;
+  $("#guidedCard").classList.remove("hidden");
+  const done = guided.progress ? guided.progress.done : guided.index;
+  const total = guided.progress ? guided.progress.total : (guided.order || []).length;
+  $("#guidedProgress").textContent = "Set " + Math.min(done + 1, total) + " of " + total + (guided.finished ? " - finished" : "");
+  const completeBtn = $("#guidedComplete"), skipBtn = $("#guidedSkip"), saveBtn = $("#guidedSave");
+  if (guided.finished || !guided.current) {
+    $("#guidedCurrent").innerHTML = "<p class='g-name'>Done</p><p class='muted'>Every set is complete. Save it to your history.</p>";
+    completeBtn.classList.add("hidden"); skipBtn.classList.add("hidden"); saveBtn.classList.remove("hidden");
+    return;
+  }
+  completeBtn.classList.remove("hidden"); skipBtn.classList.remove("hidden"); saveBtn.classList.add("hidden");
+  const c = guided.current;
+  const restLine = c.rest_sec ? ("Rest after this set: " + fmtTime(c.rest_sec)) : "No rest timer set for this exercise";
+  $("#guidedCurrent").innerHTML =
+    "<p class='g-name'>" + esc(c.name) + "</p>" +
+    "<p class='muted'>Set " + c.set_number + " - " + restLine + "</p>" +
+    "<div class='guided-inputs'>" +
+    "<label>kg<input id='gWeight' type='number' step='0.5' min='0' value='" + (c.weight_kg == null ? "" : c.weight_kg) + "'></label>" +
+    "<label>Reps<input id='gReps' type='number' step='1' min='0' value='" + (c.reps == null ? "" : c.reps) + "'></label>" +
+    "<label>RIR<input id='gRir' type='number' step='0.5' min='0' max='10' value='" + (c.rir == null ? "" : c.rir) + "'></label>" +
+    "</div>";
+}
+function showGuided(payload) {
+  guided = payload;
+  renderGuided();
+  const card = $("#guidedCard");
+  if (card) card.scrollIntoView({ block: "start" });
+}
+async function guidedAdvance(skip) {
+  if (!guided || guided.finished) return;
+  const num = (el) => { const v = el ? el.value : ""; return v === "" || v == null ? null : Number(v); };
+  const repsEl = $("#gReps");
+  try {
+    guided = await api("/api/guided/complete", { method: "POST", body: JSON.stringify({
+      session: guided.session, index: guided.index,
+      weight_kg: num($("#gWeight")), reps: repsEl && repsEl.value !== "" ? Math.round(Number(repsEl.value)) : null,
+      rir: num($("#gRir")), skip: !!skip
+    })});
+    renderGuided();
+  } catch (e) { $("#guidedResult").textContent = e.message; }
+}
+$("#startGuidedBuilder").addEventListener("click", async () => {
+  const session = builderSessionObject();
+  if (!session) { $("#saveResult").textContent = "Add at least one exercise first."; return; }
+  try { showGuided(await api("/api/guided/start", { method: "POST", body: JSON.stringify(session) })); }
+  catch (e) { $("#saveResult").textContent = e.message; }
+});
+$("#guidedComplete").addEventListener("click", () => guidedAdvance(false));
+$("#guidedSkip").addEventListener("click", () => guidedAdvance(true));
+$("#guidedSave").addEventListener("click", async () => {
+  if (!guided) return;
+  try {
+    const data = await api("/api/sessions", { method: "POST", body: JSON.stringify(guided.session) });
+    let msg = "Guided session saved.";
+    if (data.prs && data.prs.length) msg += " New PRs: " + data.prs.map((pr) => pr.exercise_name + " (" + pr.kind + " " + Number(pr.best).toFixed(1) + ")").join(", ");
+    $("#guidedResult").textContent = msg;
+    guided = null; $("#guidedCard").classList.add("hidden");
+    loadProgress();
+  } catch (e) { $("#guidedResult").textContent = e.message; }
+});
+
+/* ---------- starter routines ---------- */
+async function loadRoutines() {
+  const wrap = $("#routineList");
+  if (!wrap) return;
+  try {
+    const data = await api("/api/routines");
+    wrap.innerHTML = (data.routines || []).map((r) =>
+      "<div class='plan-session'><h3>" + esc(r.name) + "</h3><p class='muted'>" + esc(r.description) + " Progression: " + esc(r.progression) + ".</p>" +
+      r.days.map((d, di) =>
+        "<div class='routine-day-row'><span><b>" + esc(d.title) + "</b> <span class='muted'>" + d.exercises.length + " exercises</span></span>" +
+        "<span><button type='button' data-routine-load='" + esc(r.id) + ":" + di + "'>Load</button> " +
+        "<button type='button' data-routine-guided='" + esc(r.id) + ":" + di + "'>Guided</button></span></div>"
+      ).join("") + "</div>"
+    ).join("") || "<p class='muted'>No routines available.</p>";
+  } catch (e) { wrap.innerHTML = "<p class='muted'>Routines unavailable.</p>"; }
+}
+$("#routineList").addEventListener("click", async (ev) => {
+  const loadBtn = ev.target.closest("button[data-routine-load]");
+  const guidedBtn = ev.target.closest("button[data-routine-guided]");
+  const target = loadBtn || guidedBtn;
+  if (!target) return;
+  const parts = (loadBtn ? loadBtn.dataset.routineLoad : guidedBtn.dataset.routineGuided).split(":");
+  const routineId = parts[0], dayIndex = Number(parts[1]);
+  try {
+    if (guidedBtn) {
+      showTab("workout");
+      showGuided(await api("/api/guided/routine", { method: "POST", body: JSON.stringify({ routine_id: routineId, day_index: dayIndex, date: today() }) }));
+      return;
+    }
+    const routine = await api("/api/routines/" + encodeURIComponent(routineId));
+    const day = routine.days[dayIndex];
+    builder = (day.exercises || []).map((e) => ({
+      exercise_id: e.exercise_id, name: e.name,
+      sets: (e.sets || []).map((s) => ({ weight_kg: s.weight_kg == null ? "" : s.weight_kg, reps: s.reps == null ? "" : s.reps, rir: s.rir == null ? "" : s.rir }))
+    }));
+    $("#sessionTitle").value = day.title;
+    editingId = null;
+    renderBuilder();
+    showTab("workout");
+    $("#saveResult").textContent = "Loaded " + routine.name + " - " + day.title + " into the builder.";
+  } catch (e) { /* keep current tab state */ }
 });
 
 /* ---------- rest timer ---------- */
@@ -252,17 +386,134 @@ async function loadProgress() {
     if (data.awards && data.awards.length) {
       $("#awardList").innerHTML = data.awards.map((a) => "<div class='award'><b>" + esc(a.title) + "</b><span>" + esc(a.detail) + "</span></div>").join("");
     }
+    // year heatmap
+    const heat = $("#heatmap");
+    if (heat && data.heatmap) {
+      heat.innerHTML = data.heatmap.map((c) =>
+        "<span class='heat-cell heat-" + c.level + "' title='" + esc(c.date) + ": " + Math.round(c.move_kcal) + " kcal, " + c.workouts + " workouts'></span>"
+      ).join("");
+    }
+    // three-mode muscle map
+    const mm = $("#muscleMap");
+    if (mm && data.muscle_map) {
+      const mode = (label, entries) =>
+        "<div class='muscle-mode'><h3>" + label + "</h3>" +
+        (entries.length ? entries.map((e) => "<span class='muscle-chip' title='" + e.hard_sets_7d + " sets/7d, " + e.hard_sets_30d + " sets/30d'>" + esc(String(e.muscle).replace(/_/g, " ")) + " " + e.hard_sets_7d + "</span>").join("") : "<p class='muted small'>None</p>") +
+        "</div>";
+      mm.innerHTML = mode("Trained (volume)", data.muscle_map.volume || []) +
+        mode("Recovering", data.muscle_map.recovering || []) +
+        mode("Untrained", data.muscle_map.untrained || []);
+    }
+    // structural balance
+    const sb = $("#structuralList");
+    if (sb && data.structural_balance) {
+      sb.innerHTML = data.structural_balance.map((r) =>
+        "<div class='balance-row'><span><b>" + esc(r.pair) + "</b> <span class='muted'>" + esc(r.left_best_1rm_kg.toFixed(0)) + " vs " + esc(r.right_best_1rm_kg.toFixed(0)) + " kg est. 1RM</span></span>" +
+        "<span class='" + (r.balanced ? "up" : "down") + "'>" + (r.balanced ? "Balanced" : "Imbalanced") + "</span></div>"
+      ).join("");
+    }
+    try { renderBodyWeight(await api("/api/body-weight")); } catch (e) { /* optional */ }
+    try {
+      const curvesData = await api("/api/progress/one-rm");
+      const curvesEl = $("#oneRmCurves");
+      const entries = Object.entries(curvesData.curves || {});
+      if (curvesEl) {
+        curvesEl.innerHTML = entries.length ? entries.map(([id, pts]) =>
+          "<div class='curve-row'><span><b>" + esc(id) + "</b></span><span class='muted'>" +
+          pts.map((pt) => esc(pt.date) + ": " + pt.epley_kg.toFixed(1) + "kg").join(" - ") + "</span></div>"
+        ).join("") : "<p class='muted'>Log weighted sets and curves will appear here.</p>";
+      }
+    } catch (e) { /* optional */ }
     const sdata = await api("/api/sessions?limit=10");
     $("#sessionList").innerHTML = (sdata.sessions || []).map((s) =>
-      "<div class='session-row'><span><b>" + esc(s.title) + "</b></span><span class='muted'>" + esc(s.date) + "</span></div>"
+      "<div class='session-row'><span><b>" + esc(s.title) + "</b> <span class='muted'>" + esc(s.date) + "</span></span>" +
+      "<span class='session-actions'><input type='date' value='" + esc(s.date) + "' aria-label='Session date'>" +
+      "<button type='button' data-move-session='" + esc(s.id) + "'>Move</button>" +
+      "<button type='button' data-edit-session='" + esc(s.id) + "'>Edit</button>" +
+      "<button type='button' data-delete-session='" + esc(s.id) + "'>Delete</button></span></div>"
     ).join("") || "<p class='muted'>No sessions yet.</p>";
   } catch (e) { /* offline */ }
 }
+
+
+/* ---------- body weight ---------- */
+function renderBodyWeight(data) {
+  const out = $("#bodyWeightOut");
+  if (!out || !data) return;
+  const entries = data.entries || [];
+  if (!entries.length) { out.innerHTML = "<p class='muted'>No weigh-ins yet.</p>"; return; }
+  const st = data.stats || {};
+  let html = "";
+  if (st.latest_kg != null) {
+    html += "<p><b>" + st.latest_kg.toFixed(1) + " kg</b> <span class='muted'>on " + esc(st.latest_date || "") +
+      (st.change_kg != null ? " - " + (st.change_kg > 0 ? "+" : "") + st.change_kg.toFixed(1) + " kg total" : "") +
+      (st.avg_weekly_change_kg != null ? ", " + (st.avg_weekly_change_kg > 0 ? "+" : "") + st.avg_weekly_change_kg.toFixed(2) + " kg/week" : "") +
+      "</span></p>";
+  }
+  html += (data.chart || []).map((pt) =>
+    "<div class='bw-row'><span class='muted'>" + esc(pt.date) + "</span><span><b>" + pt.weight_kg.toFixed(1) + " kg</b>" +
+    (pt.goal_kg != null ? " <span class='muted'>goal " + pt.goal_kg.toFixed(1) + " kg</span>" : "") + "</span></div>"
+  ).join("");
+  out.innerHTML = html;
+}
+const bwForm = $("#bodyWeightForm");
+if (bwForm) {
+  bwForm.elements.date.value = today();
+  bwForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    try {
+      await api("/api/body-weight", { method: "POST", body: JSON.stringify({
+        date: f.elements.date.value, weight_kg: Number(f.elements.weight_kg.value), note: f.elements.note.value || ""
+      })});
+      const params = new URLSearchParams();
+      if (f.elements.target_kg.value) {
+        params.set("target_kg", f.elements.target_kg.value);
+        params.set("weekly_rate_kg", f.elements.weekly_rate_kg.value || "0.5");
+      }
+      renderBodyWeight(await api("/api/body-weight?" + params.toString()));
+    } catch (e) { $("#bodyWeightOut").innerHTML = "<p class='muted'>" + esc(e.message) + "</p>"; }
+  });
+}
+
+/* ---------- session edit / move / delete ---------- */
+$("#sessionList").addEventListener("click", async (ev) => {
+  const moveBtn = ev.target.closest("button[data-move-session]");
+  const editBtn = ev.target.closest("button[data-edit-session]");
+  const delBtn = ev.target.closest("button[data-delete-session]");
+  try {
+    if (moveBtn) {
+      const row = moveBtn.closest(".session-row");
+      const dateInput = row ? row.querySelector("input[type=date]") : null;
+      if (!dateInput || !dateInput.value) return;
+      await api("/api/sessions/" + encodeURIComponent(moveBtn.dataset.moveSession), { method: "PATCH", body: JSON.stringify({ date: dateInput.value }) });
+      loadProgress();
+    } else if (editBtn) {
+      const id = editBtn.dataset.editSession;
+      const s = await api("/api/sessions/" + encodeURIComponent(id));
+      builder = (s.blocks || []).flatMap((b) => (b.exercises || []).map((e) => ({
+        exercise_id: e.exercise_id, name: e.name,
+        sets: (e.sets || []).map((x) => ({ weight_kg: x.weight_kg == null ? "" : x.weight_kg, reps: x.reps == null ? "" : x.reps, rir: x.rir == null ? "" : x.rir }))
+      })));
+      $("#sessionTitle").value = s.title || "";
+      editingId = id;
+      renderBuilder();
+      showTab("workout");
+      $("#saveResult").textContent = "Editing saved session - Finish and save session will update it.";
+    } else if (delBtn) {
+      const id = delBtn.dataset.deleteSession;
+      await api("/api/sessions/" + encodeURIComponent(id), { method: "DELETE" });
+      if (editingId === id) editingId = null;
+      loadProgress();
+    }
+  } catch (e) { /* keep list as-is on failure */ }
+});
 
 /* ---------- init ---------- */
 $("#todayLine").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
 api("/api/health").then((h) => { $("#healthLine").textContent = h.exercises + " exercises in library - " + h.sessions + " sessions saved - engine v" + h.version; }).catch(() => {});
 loadRings();
 loadExercises();
+loadRoutines();
 loadProgress();
 if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }

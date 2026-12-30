@@ -145,6 +145,27 @@ impl Equipment {
     }
 }
 
+/// A media reference for an exercise (image, animation or clip).
+/// The engine stores references only; the media files themselves are
+/// hosted/served by reference (e.g. an openGym checkout's
+/// catalogue/media/ tree) and are never bundled into this binary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaRef {
+    /// "image" | "animation" | "video" | "still" | "clip"
+    pub kind: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl MediaRef {
+    pub fn new(kind: impl Into<String>, url: impl Into<String>) -> Self {
+        MediaRef { kind: kind.into(), url: url.into(), width: None, label: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Exercise {
     pub id: String,
@@ -164,6 +185,9 @@ pub struct Exercise {
     /// The engine stores the reference only; media itself is not bundled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_ref: Option<String>,
+    /// Media references (still image, animation, clip), by reference only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media: Vec<MediaRef>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +219,9 @@ pub struct WorkoutSet {
     pub distance_m: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rpe: Option<f64>,
+    /// Reps in reserve (0 = to failure, 3 = three reps left), guided-mode effort.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rir: Option<f64>,
     pub kind: SetKind,
     #[serde(default)]
     pub done: bool,
@@ -210,6 +237,7 @@ impl WorkoutSet {
             duration_sec: None,
             distance_m: None,
             rpe: None,
+            rir: None,
             kind: SetKind::Working,
             done: false,
             notes: String::new(),
@@ -222,6 +250,7 @@ impl WorkoutSet {
             duration_sec: None,
             distance_m: None,
             rpe: None,
+            rir: None,
             kind: SetKind::Working,
             done: false,
             notes: String::new(),
@@ -276,7 +305,7 @@ pub struct Session {
     pub notes: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetLocation {
     pub block: usize,
     pub exercise: usize,
@@ -390,6 +419,38 @@ impl Session {
             .sum()
     }
 
+    /// Move this session to another date (history fixing: log/edit/move).
+    /// Returns false and leaves the session unchanged for an invalid date.
+    pub fn reschedule(&mut self, date: &str) -> bool {
+        if date_to_day_number(date).is_none() {
+            return false;
+        }
+        self.date = date.to_string();
+        true
+    }
+
+    /// Delete one set. Returns false when the location does not exist.
+    pub fn delete_set(&mut self, loc: SetLocation) -> bool {
+        let Some(block) = self.blocks.get_mut(loc.block) else { return false };
+        let Some(entry) = block.exercises.get_mut(loc.exercise) else { return false };
+        if loc.set >= entry.sets.len() {
+            return false;
+        }
+        entry.sets.remove(loc.set);
+        true
+    }
+
+    /// Copy one set onto another set's weight/reps (guided-mode "copy set").
+    pub fn copy_set(&mut self, from: SetLocation, to: SetLocation) -> bool {
+        let Some(src) = self.get_set(from).cloned() else { return false };
+        let Some(dst) = self.get_set_mut(to) else { return false };
+        dst.weight_kg = src.weight_kg;
+        dst.reps = src.reps;
+        dst.duration_sec = src.duration_sec;
+        dst.distance_m = src.distance_m;
+        true
+    }
+
     pub fn is_complete(&self) -> bool {
         let mut any = false;
         let mut all_done = true;
@@ -433,6 +494,22 @@ pub fn date_weekday(date: &str) -> Option<u8> {
     let days = date_to_day_number(date)?;
     // 1970-01-01 was a Thursday (= 4 with Mon=1).
     Some((((days + 3).rem_euclid(7)) + 1) as u8)
+}
+
+/// Inverse of date_to_day_number: days since 1970-01-01 -> YYYY-MM-DD
+/// (Howard Hinnant's civil-from-days algorithm).
+pub fn day_number_to_date(days: i64) -> String {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02}", y, m, d)
 }
 
 /// How the next session is chosen: a weekday routine (openGym) or a rotation.
@@ -481,6 +558,25 @@ mod tests {
         let wd = Schedule::Weekday(m);
         assert_eq!(wd.resolve("2026-12-30", 0), Some("Push".to_string()));
         assert_eq!(wd.resolve("2026-12-31", 0), None);
+    }
+
+    #[test]
+    fn day_number_roundtrips_and_session_fixes() {
+        for date in ["1970-01-01", "2026-12-30", "2024-02-29", "2000-01-01"] {
+            let n = date_to_day_number(date).expect("valid date");
+            assert_eq!(day_number_to_date(n), date);
+        }
+        let mut s = Session::new("s1", "Push", "2026-12-30");
+        let b = s.add_block("Main", ExecutionMode::Sequential);
+        s.add_exercise(b, "bench-press", "Bench Press", vec![WorkoutSet::working(80.0, 8), WorkoutSet::working(80.0, 8)]);
+        assert!(s.reschedule("2026-12-29"));
+        assert_eq!(s.date, "2026-12-29");
+        assert!(!s.reschedule("not-a-date"));
+        assert_eq!(s.date, "2026-12-29");
+        assert!(s.copy_set(SetLocation { block: 0, exercise: 0, set: 0 }, SetLocation { block: 0, exercise: 0, set: 1 }));
+        assert!(s.delete_set(SetLocation { block: 0, exercise: 0, set: 1 }));
+        assert_eq!(s.blocks[0].exercises[0].sets.len(), 1);
+        assert!(!s.delete_set(SetLocation { block: 9, exercise: 0, set: 0 }));
     }
 
     #[test]

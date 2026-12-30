@@ -1,5 +1,5 @@
 use crate::model::{Muscle, Session};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Epley estimated one-rep max.
@@ -152,6 +152,148 @@ pub fn next_weight(current_kg: f64, reps_done: u32, rep_range: (u32, u32), muscl
     }
 }
 
+/// Named progression systems (openGym-style), each explaining itself.
+/// `performed` is reps per set (or seconds per set for `Time`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProgressionSystem {
+    Linear,
+    Greyskull,
+    Double,
+    Triple,
+    Time,
+}
+
+impl ProgressionSystem {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ProgressionSystem::Linear => "linear",
+            ProgressionSystem::Greyskull => "greyskull",
+            ProgressionSystem::Double => "double",
+            ProgressionSystem::Triple => "triple",
+            ProgressionSystem::Time => "time",
+        }
+    }
+    pub fn explain(&self) -> &'static str {
+        match self {
+            ProgressionSystem::Linear => "Add the smallest jump when every set hits the top of the range; missed reps never add load.",
+            ProgressionSystem::Greyskull => "Greyskull LP: three sets, last set AMRAP; add a jump when the AMRAP set clears the top, reset 10% when it falls below the bottom.",
+            ProgressionSystem::Double => "Double progression: build reps inside the range at one load, add load only when every set reaches the top.",
+            ProgressionSystem::Triple => "Triple progression: build reps to the top, then add a set, then add load once sets are built.",
+            ProgressionSystem::Time => "Time progression: extend the hold/work interval by 5 seconds when every set reaches the top duration.",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProgressionAdvice {
+    pub system: ProgressionSystem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_weight_kg: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_reps: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_sets: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_sec: Option<u32>,
+    pub deload: bool,
+    pub explanation: String,
+}
+
+fn round_half(v: f64) -> f64 {
+    (v * 2.0).round() / 2.0
+}
+
+/// Next step under a named progression system. Missed reps never add load;
+/// stalls below the bottom of the range trigger a deload.
+pub fn progression_advice(
+    system: ProgressionSystem,
+    muscle: Muscle,
+    weight_kg: f64,
+    performed: &[u32],
+    range: (u32, u32),
+    current_sets: u32,
+) -> ProgressionAdvice {
+    let (bottom, top) = range;
+    let jump = progression_jump(muscle);
+    let base = |next_weight_kg, next_reps, next_sets, add_sec, deload, explanation: String| ProgressionAdvice {
+        system,
+        next_weight_kg,
+        next_reps,
+        next_sets,
+        add_sec,
+        deload,
+        explanation,
+    };
+    if performed.is_empty() {
+        return base(Some(weight_kg), None, None, None, false,
+            "No sets logged yet - perform the lift inside the range, then progress. ".to_string() + system.explain());
+    }
+    let all_top = performed.iter().all(|&r| r >= top);
+    let all_below = performed.iter().all(|&r| r < bottom);
+    let max_done = *performed.iter().max().unwrap_or(&0);
+    match system {
+        ProgressionSystem::Linear => {
+            if all_top {
+                base(Some(weight_kg + jump), None, None, None, false,
+                    format!("Every set hit the top ({} reps): add {:.1}kg.", top, jump))
+            } else if all_below {
+                base(Some(round_half(weight_kg * 0.95)), None, None, None, true,
+                    "Every set missed the bottom of the range: deload 5% and rebuild.".to_string())
+            } else {
+                base(Some(weight_kg), Some(bottom), None, None, false,
+                    "Repeat the load and reach the bottom of the range on every set before adding weight.".to_string())
+            }
+        }
+        ProgressionSystem::Greyskull => {
+            let amrap = *performed.last().unwrap_or(&0);
+            if amrap >= top {
+                base(Some(weight_kg + jump), None, None, None, false,
+                    format!("AMRAP set reached {} reps: add {:.1}kg (Greyskull LP).", amrap, jump))
+            } else if amrap < bottom {
+                base(Some(round_half(weight_kg * 0.90)), None, None, None, true,
+                    "AMRAP set fell below the bottom: reset 10% and build back up (Greyskull LP).".to_string())
+            } else {
+                base(Some(weight_kg), None, None, None, false,
+                    "AMRAP set inside the range: keep the load and beat the last AMRAP.".to_string())
+            }
+        }
+        ProgressionSystem::Double => {
+            if all_top {
+                base(Some(weight_kg + jump), None, None, None, false,
+                    format!("Every set reached the top ({} reps): add {:.1}kg.", top, jump))
+            } else {
+                base(Some(weight_kg), Some((max_done + 1).min(top)), None, None, false,
+                    format!("Stay at {:.1}kg and build toward {} reps on every set.", weight_kg, top))
+            }
+        }
+        ProgressionSystem::Triple => {
+            if !all_top {
+                base(Some(weight_kg), Some((max_done + 1).min(top)), Some(current_sets.max(1)), None, false,
+                    format!("Build reps toward {} at {:.1}kg before adding sets or load.", top, weight_kg))
+            } else if current_sets < 5 {
+                base(Some(weight_kg), Some(bottom), Some(current_sets + 1), None, false,
+                    "Reps are built: add one set at the same load, back at the bottom of the range.".to_string())
+            } else {
+                base(Some(weight_kg + jump), Some(bottom), Some(3), None, false,
+                    format!("Reps and sets are built: add {:.1}kg and restart the ladder.", jump))
+            }
+        }
+        ProgressionSystem::Time => {
+            if all_top {
+                base(None, None, None, Some(5), false,
+                    format!("Every interval reached {}s: add 5 seconds next time.", top))
+            } else if all_below {
+                base(None, None, None, Some(0), false,
+                    "Intervals are below the bottom of the range: hold the duration and build up.".to_string())
+            } else {
+                base(None, None, None, Some(0), false,
+                    format!("Stay at this duration until every interval reaches {}s.", top))
+            }
+        }
+    }
+}
+
 /// Rest-timer state machine (per-exercise overrides live on the entry).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RestTimer {
@@ -225,6 +367,45 @@ mod tests {
         assert_eq!(next_weight(60.0, 12, (8, 12), Muscle::Chest), 62.5);
         assert_eq!(next_weight(60.0, 10, (8, 12), Muscle::Chest), 60.0);
         assert_eq!(next_weight(100.0, 4, (5, 8), Muscle::Quads), 95.0);
+    }
+
+    #[test]
+    fn named_progressions_cover_systems() {
+        use ProgressionSystem::*;
+        // Linear: top of range adds, missed reps never add.
+        let a = progression_advice(Linear, Muscle::Chest, 60.0, &[12, 12, 12], (8, 12), 3);
+        assert_eq!(a.next_weight_kg, Some(62.5));
+        let a = progression_advice(Linear, Muscle::Chest, 60.0, &[8, 7, 8], (8, 12), 3);
+        assert_eq!(a.next_weight_kg, Some(60.0));
+        assert!(!a.deload);
+        // Linear stall below bottom deloads 5%.
+        let a = progression_advice(Linear, Muscle::Chest, 60.0, &[5, 4], (8, 12), 2);
+        assert_eq!(a.next_weight_kg, Some(57.0));
+        assert!(a.deload);
+        // Greyskull: AMRAP clears top adds; below bottom resets 10%.
+        let a = progression_advice(Greyskull, Muscle::Quads, 100.0, &[5, 5, 9], (5, 8), 3);
+        assert_eq!(a.next_weight_kg, Some(105.0));
+        let a = progression_advice(Greyskull, Muscle::Quads, 100.0, &[5, 5, 3], (5, 8), 3);
+        assert_eq!(a.next_weight_kg, Some(90.0));
+        assert!(a.deload);
+        // Double: build reps, then load.
+        let a = progression_advice(Double, Muscle::Chest, 60.0, &[10, 10, 10], (8, 12), 3);
+        assert_eq!(a.next_weight_kg, Some(60.0));
+        assert_eq!(a.next_reps, Some(11));
+        let a = progression_advice(Double, Muscle::Chest, 60.0, &[12, 12], (8, 12), 2);
+        assert_eq!(a.next_weight_kg, Some(62.5));
+        // Triple: reps -> sets -> load.
+        let a = progression_advice(Triple, Muscle::Back, 60.0, &[12, 12, 12], (8, 12), 3);
+        assert_eq!(a.next_sets, Some(4));
+        assert_eq!(a.next_weight_kg, Some(60.0));
+        let a = progression_advice(Triple, Muscle::Back, 60.0, &[12, 12, 12, 12, 12], (8, 12), 5);
+        assert_eq!(a.next_weight_kg, Some(62.5));
+        assert_eq!(a.next_sets, Some(3));
+        // Time: add seconds.
+        let a = progression_advice(Time, Muscle::Abs, 0.0, &[60, 60], (45, 60), 2);
+        assert_eq!(a.add_sec, Some(5));
+        let a = progression_advice(Time, Muscle::Abs, 0.0, &[30], (45, 60), 1);
+        assert_eq!(a.add_sec, Some(0));
     }
 
     #[test]

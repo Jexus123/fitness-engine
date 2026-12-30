@@ -100,6 +100,7 @@ pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
             duration_sec: duration,
             distance_m: None,
             rpe: None,
+            rir: None,
             kind: crate::model::SetKind::Working,
             done: true,
             notes: String::new(),

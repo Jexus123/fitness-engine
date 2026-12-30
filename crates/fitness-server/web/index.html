@@ -110,12 +110,29 @@
         <b id="restDisplay">1:30</b>
       </div>
       <button id="finishSession" class="primary" type="button">Finish and save session</button>
+      <button id="startGuidedBuilder" type="button">Start guided from builder</button>
       <p id="saveResult" class="result-line"></p>
+    </div>
+
+    <div class="card hidden" id="guidedCard">
+      <h2>Guided session</h2>
+      <p id="guidedProgress" class="muted"></p>
+      <div id="guidedCurrent"></div>
+      <div class="guided-actions">
+        <button id="guidedComplete" class="primary" type="button">Complete set</button>
+        <button id="guidedSkip" type="button">Skip set</button>
+        <button id="guidedSave" class="primary hidden" type="button">Save finished session</button>
+      </div>
+      <p id="guidedResult" class="result-line"></p>
     </div>
   </section>
 
   <section id="tab-plan" class="tab-page hidden">
     <h1>Plan</h1>
+    <div class="card">
+      <h2>Starter routines</h2>
+      <div id="routineList"><p class="muted">Loading routines...</p></div>
+    </div>
     <div class="card">
       <h2>Build my week</h2>
       <form id="planForm" class="grid-form">
@@ -167,7 +184,37 @@
       <div id="awardList" class="award-list"><p class="muted">No awards yet. Close your rings and log workouts to earn them.</p></div>
     </div>
     <div class="card">
+      <h2>Last 365 days</h2>
+      <div id="heatmap" class="heatmap"><p class="muted">Loading heatmap...</p></div>
+      <p class="muted small">Darker = more activity logged that day.</p>
+    </div>
+    <div class="card">
+      <h2>Muscle map</h2>
+      <div id="muscleMap"><p class="muted">Loading muscle map...</p></div>
+    </div>
+    <div class="card">
+      <h2>Body weight</h2>
+      <form id="bodyWeightForm" class="grid-form">
+        <label>Date<input name="date" type="date" required></label>
+        <label>Weight kg<input name="weight_kg" type="number" step="0.1" min="20" max="400" required></label>
+        <label>Note<input name="note" type="text"></label>
+        <label>Goal kg (optional)<input name="target_kg" type="number" step="0.1" min="20" max="400"></label>
+        <label>Rate kg/week<input name="weekly_rate_kg" type="number" step="0.1" min="0.1" value="0.5"></label>
+        <button class="primary" type="submit">Save weigh-in</button>
+      </form>
+      <div id="bodyWeightOut"><p class="muted">No weigh-ins yet.</p></div>
+    </div>
+    <div class="card">
+      <h2>Estimated 1RM curves</h2>
+      <div id="oneRmCurves"><p class="muted">Log weighted sets and curves will appear here.</p></div>
+    </div>
+    <div class="card">
+      <h2>Structural balance</h2>
+      <div id="structuralList"><p class="muted">Loading balance...</p></div>
+    </div>
+    <div class="card">
       <h2>Recent sessions</h2>
+      <p class="muted small">Edit loads the session into the Workout builder. Move changes its date. Delete removes it.</p>
       <div id="sessionList"><p class="muted">Loading sessions...</p></div>
     </div>
   </section>
