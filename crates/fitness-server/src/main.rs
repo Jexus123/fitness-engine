@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -11,12 +11,16 @@ use fitness_core::{
     import_opengym_json, merge_docs, merge_field_level, muscle_map, one_rm_curve,
     parse_strong_hevy_csv, plate_calculator, progression_advice, routine_session, search_catalog,
     seed_catalog, starter_routine, starter_routines, structural_balance, trend_comparison,
-    warmup_sets, year_heatmap, BodyWeightEntry, BodyWeightGoal, DayActivity, Equipment, Exercise,
-    Experience, Goal, GuidedSession, MediaRef, Muscle, PlanRequest, ProgressionSystem, RingGoals,
-    Schedule, Session, SyncDoc,
+    warmup_sets, year_heatmap, AuthError, BodyWeightEntry, BodyWeightGoal, DayActivity, Equipment, Exercise,
+    authenticate_account, dummy_password_hash, hash_session_token, iterations_in_hash,
+    new_profile_id, register_account, session_expiry, session_is_valid, session_token_from_entropy,
+    verify_password, Experience, Goal, GuidedSession, MediaRef, Muscle,
+    PlanRequest, ProgressionSystem, RingGoals, Schedule, Session, SyncDoc, UserAccount,
+    DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID, SESSION_TTL_SECS,
 };
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
+use rand::RngCore;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -28,6 +32,335 @@ pub type AppState = Arc<Db>;
 
 fn err(code: StatusCode, msg: &str) -> (StatusCode, Json<Value>) {
     (code, Json(json!({"error": msg})))
+}
+
+// ---------- accounts / auth (v0.3) ----------
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn random_bytes(n: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; n];
+    rand::rngs::OsRng.fill_bytes(&mut buf);
+    buf
+}
+
+#[derive(Clone)]
+struct AuthUser {
+    id: String,
+}
+
+fn token_from_headers(headers: &HeaderMap) -> Option<String> {
+    if let Some(v) = headers.get(header::AUTHORIZATION) {
+        if let Ok(s) = v.to_str() {
+            let s = s.trim();
+            let rest = s
+                .strip_prefix("Bearer ")
+                .or_else(|| s.strip_prefix("bearer "))
+                .unwrap_or(s);
+            if !rest.is_empty() {
+                return Some(rest.trim().to_string());
+            }
+        }
+    }
+    if let Some(v) = headers.get(header::COOKIE) {
+        if let Ok(s) = v.to_str() {
+            for part in s.split(';') {
+                let part = part.trim();
+                if let Some(val) = part.strip_prefix("fitness_session=") {
+                    if !val.is_empty() {
+                        return Some(val.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn row_user(row: &rusqlite::Row) -> rusqlite::Result<UserAccount> {
+    Ok(UserAccount {
+        id: row.get(0)?,
+        email: row.get(1)?,
+        display_name: row.get(2)?,
+        password_hash: row.get(3)?,
+        created_at: row.get(4)?,
+    })
+}
+
+fn load_all_users(conn: &Connection) -> Vec<UserAccount> {
+    let mut stmt = match conn.prepare("SELECT id,email,display_name,password_hash,created_at FROM users ORDER BY email") {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let rows = match stmt.query_map([], row_user) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+fn load_user_by_id(conn: &Connection, id: &str) -> Option<UserAccount> {
+    conn.query_row(
+        "SELECT id,email,display_name,password_hash,created_at FROM users WHERE id=?1",
+        params![id],
+        row_user,
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+fn auth_user(conn: &Connection, headers: &HeaderMap) -> Result<AuthUser, (StatusCode, Json<Value>)> {
+    let token = token_from_headers(headers)
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentication required"))?;
+    let token_hash = hash_session_token(&token);
+    let found: Option<(String, i64)> = conn
+        .query_row(
+            "SELECT user_id, expires_at FROM auth_sessions WHERE token_hash=?1",
+            params![token_hash],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let (user_id, expires_at) = found.ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid session"))?;
+    if !session_is_valid(expires_at.max(0) as u64, now_unix()) {
+        let _ = conn.execute("DELETE FROM auth_sessions WHERE token_hash=?1", params![token_hash]);
+        return Err(err(StatusCode::UNAUTHORIZED, "session expired"));
+    }
+    let user = load_user_by_id(conn, &user_id)
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid session"))?;
+    Ok(AuthUser { id: user.id })
+}
+
+fn make_auth_session(conn: &Connection, user_id: &str) -> Result<(String, u64), (StatusCode, Json<Value>)> {
+    let token = session_token_from_entropy(&random_bytes(32))
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let now = now_unix();
+    let expires = session_expiry(now, SESSION_TTL_SECS);
+    conn.execute(
+        "INSERT INTO auth_sessions (token_hash,user_id,created_at,expires_at) VALUES (?1,?2,?3,?4)",
+        params![hash_session_token(&token), user_id, now as i64, expires as i64],
+    )
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok((token, expires))
+}
+
+fn auth_json_response(payload: Value, token: &str, max_age_secs: u64) -> Response {
+    let secure = if std::env::var("FITNESS_COOKIE_SECURE").as_deref() == Ok("1") { "; Secure" } else { "" };
+    let cookie = if max_age_secs == 0 {
+        format!("fitness_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}", secure)
+    } else {
+        format!("fitness_session={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={}{}", token, max_age_secs, secure)
+    };
+    let mut headers = HeaderMap::new();
+    if let Ok(v) = header::HeaderValue::from_str(&cookie) {
+        headers.insert(header::SET_COOKIE, v);
+    }
+    (headers, Json(payload)).into_response()
+}
+
+fn authz_err(e: &AuthError) -> (StatusCode, Json<Value>) {
+    let code = match e {
+        AuthError::EmailTaken => StatusCode::CONFLICT,
+        AuthError::ProfileMismatch => StatusCode::FORBIDDEN,
+        AuthError::InvalidEmail | AuthError::WeakPassword(_) => StatusCode::BAD_REQUEST,
+        _ => StatusCode::BAD_REQUEST,
+    };
+    err(code, &e.to_string())
+}
+
+fn authorize_doc_profile(user_id: &str, profile_id: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    fitness_core::authorize_profile(user_id, profile_id).map_err(|e| authz_err(&e))
+}
+
+fn session_owner(conn: &Connection, id: &str) -> Option<String> {
+    conn.query_row("SELECT profile_id FROM sessions WHERE id=?1", params![id], |r| r.get::<_, String>(0))
+        .optional()
+        .ok()
+        .flatten()
+}
+
+fn load_sync_doc(conn: &Connection, profile_id: &str, doc_id: &str) -> Option<SyncDoc> {
+    let data: String = conn
+        .query_row(
+            "SELECT data FROM sync_docs WHERE profile_id=?1 AND doc_id=?2",
+            params![profile_id, doc_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()?;
+    serde_json::from_str(&data).ok()
+}
+
+fn save_sync_doc(conn: &Connection, doc: &SyncDoc) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO sync_docs (profile_id,doc_id,revision,deleted,updated_at,data) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(profile_id,doc_id) DO UPDATE SET revision=excluded.revision, deleted=excluded.deleted, updated_at=excluded.updated_at, data=excluded.data",
+        params![
+            doc.profile_id,
+            doc.id,
+            doc.revision as i64,
+            if doc.deleted { 1 } else { 0 },
+            doc.updated_at,
+            serde_json::to_string(doc).unwrap_or_default()
+        ],
+    )?;
+    Ok(())
+}
+
+fn table_column_names(conn: &Connection, table: &str) -> Vec<String> {
+    let mut stmt = match conn.prepare(&format!("PRAGMA table_info({})", table)) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    let rows = match stmt.query_map([], |row| row.get::<_, String>(1)) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+#[derive(Deserialize)]
+struct RegisterPayload {
+    email: String,
+    #[serde(default)]
+    display_name: String,
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct LoginPayload {
+    email: String,
+    password: String,
+}
+
+async fn register_handler(State(db): State<AppState>, Json(p): Json<RegisterPayload>) -> Result<Response, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let existing = load_all_users(&conn);
+    let profile_id = new_profile_id(&random_bytes(16)).map_err(|e| authz_err(&e))?;
+    let account = register_account(
+        &existing,
+        profile_id,
+        &p.email,
+        &p.display_name,
+        &p.password,
+        &random_bytes(16),
+        DEFAULT_PBKDF2_ITERATIONS,
+        &chrono_today(),
+    )
+    .map_err(|e| authz_err(&e))?;
+    conn.execute(
+        "INSERT INTO users (id,email,display_name,password_hash,created_at) VALUES (?1,?2,?3,?4,?5)",
+        params![account.id, account.email, account.display_name, account.password_hash, account.created_at],
+    )
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    // Password credential record in the passkey-ready credential store.
+    let _ = conn.execute(
+        "INSERT INTO credentials (id,user_id,kind,credential_id,public_key,created_at) VALUES (?1,?2,'password',NULL,'',?3)",
+        params![format!("{}-password", account.id), account.id, account.created_at],
+    );
+    let (token, expires) = make_auth_session(&conn, &account.id)?;
+    let mut resp = auth_json_response(
+        json!({"user": account.public_json(), "token": token, "token_type": "bearer", "expires_at": expires}),
+        &token,
+        SESSION_TTL_SECS,
+    );
+    *resp.status_mut() = StatusCode::CREATED;
+    Ok(resp)
+}
+
+async fn login_handler(State(db): State<AppState>, Json(p): Json<LoginPayload>) -> Result<Response, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let users = load_all_users(&conn);
+    let account = match authenticate_account(&users, &p.email, &p.password) {
+        Ok(u) => u.clone(),
+        Err(_) => {
+            // Unknown email: spend the same PBKDF2 cost against a dummy
+            // hash so timing does not reveal which emails exist.
+            let email_norm = fitness_core::normalize_email(&p.email).unwrap_or_default();
+            if !users.iter().any(|u| u.email == email_norm) {
+                let _ = verify_password(&p.password, &dummy_password_hash(DEFAULT_PBKDF2_ITERATIONS));
+            }
+            return Err(err(StatusCode::UNAUTHORIZED, "invalid email or password"));
+        }
+    };
+    // Transparent cost upgrade for hashes minted at a lower iteration count.
+    if let Some(it) = iterations_in_hash(&account.password_hash) {
+        if it < DEFAULT_PBKDF2_ITERATIONS {
+            let upgraded = fitness_core::hash_password(&p.password, &random_bytes(16), DEFAULT_PBKDF2_ITERATIONS);
+            let _ = conn.execute("UPDATE users SET password_hash=?1 WHERE id=?2", params![upgraded, account.id]);
+        }
+    }
+    let (token, expires) = make_auth_session(&conn, &account.id)?;
+    Ok(auth_json_response(
+        json!({"user": account.public_json(), "token": token, "token_type": "bearer", "expires_at": expires}),
+        &token,
+        SESSION_TTL_SECS,
+    ))
+}
+
+async fn logout_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Response, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let _user = auth_user(&conn, &headers)?;
+    if let Some(token) = token_from_headers(&headers) {
+        let _ = conn.execute("DELETE FROM auth_sessions WHERE token_hash=?1", params![hash_session_token(&token)]);
+    }
+    Ok(auth_json_response(json!({"ok": true, "logged_out": true}), "", 0))
+}
+
+async fn me_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let account = load_user_by_id(&conn, &user.id)
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid session"))?;
+    Ok(Json(json!({"user": account.public_json()})))
+}
+
+async fn passkey_status_handler() -> Json<Value> {
+    Json(json!({
+        "webauthn_available": false,
+        "rp_id": std::env::var("FITNESS_WEBAUTHN_RP_ID").ok(),
+        "credential_store_ready": true,
+        "password_sign_in": true,
+        "note": "Password sign-in and session tokens are live. The credential store (credentials table, binds credential id + public key to a profile, sign-count clone detection in fitness-core) is ready, but passkey assertion verification needs platform authenticator integration in the native iOS/Android shells. This server does not accept client-supplied passkey blobs as login proof.",
+    }))
+}
+
+async fn claim_legacy_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let legacy = LEGACY_PROFILE_ID;
+    // Caller wins date/doc collisions; legacy rows then move to the caller.
+    let _ = conn.execute(
+        "DELETE FROM body_weights WHERE profile_id=?1 AND date IN (SELECT date FROM body_weights WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let _ = conn.execute(
+        "DELETE FROM activities WHERE profile_id=?1 AND date IN (SELECT date FROM activities WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let _ = conn.execute(
+        "DELETE FROM sync_docs WHERE profile_id=?1 AND doc_id IN (SELECT doc_id FROM sync_docs WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let _ = conn.execute(
+        "DELETE FROM sessions WHERE profile_id=?1 AND id IN (SELECT id FROM sessions WHERE profile_id=?2)",
+        params![user.id, legacy],
+    );
+    let bw = conn.execute("UPDATE body_weights SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let act = conn.execute("UPDATE activities SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let sync = conn.execute("UPDATE sync_docs SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    let sess = conn.execute("UPDATE sessions SET profile_id=?1 WHERE profile_id=?2", params![user.id, legacy]).unwrap_or(0);
+    Ok(Json(json!({
+        "claimed": {"sessions": sess, "body_weights": bw, "activities": act, "sync_docs": sync},
+        "profile_id": user.id,
+    })))
 }
 
 fn upsert_exercise(conn: &Connection, e: &Exercise) -> rusqlite::Result<()> {
@@ -88,12 +421,12 @@ fn load_catalog(conn: &Connection) -> Vec<Exercise> {
     rows.filter_map(|r| r.ok()).collect()
 }
 
-fn load_sessions(conn: &Connection) -> Vec<Session> {
+fn load_sessions(conn: &Connection, profile_id: &str) -> Vec<Session> {
     let mut stmt = conn
-        .prepare("SELECT data FROM sessions ORDER BY date, id")
+        .prepare("SELECT data FROM sessions WHERE profile_id=?1 ORDER BY date, id")
         .expect("prepare sessions");
     let rows = stmt
-        .query_map([], |row| row.get::<_, String>(0))
+        .query_map(params![profile_id], |row| row.get::<_, String>(0))
         .expect("query sessions");
     rows.filter_map(|r| r.ok())
         .filter_map(|s| serde_json::from_str(&s).ok())
@@ -112,8 +445,8 @@ fn with_media_base(mut ex: Exercise) -> Exercise {
     ex
 }
 
-fn load_session_by_id(conn: &Connection, id: &str) -> Option<Session> {
-    let data: Option<String> = match conn.query_row("SELECT data FROM sessions WHERE id=?1", params![id], |r| r.get(0)).optional() {
+fn load_session_by_id(conn: &Connection, profile_id: &str, id: &str) -> Option<Session> {
+    let data: Option<String> = match conn.query_row("SELECT data FROM sessions WHERE profile_id=?1 AND id=?2", params![profile_id, id], |r| r.get(0)).optional() {
         Ok(v) => v,
         Err(_) => None,
     };
@@ -121,12 +454,12 @@ fn load_session_by_id(conn: &Connection, id: &str) -> Option<Session> {
     serde_json::from_str(&data).ok()
 }
 
-fn load_body_weights(conn: &Connection) -> Vec<BodyWeightEntry> {
+fn load_body_weights(conn: &Connection, profile_id: &str) -> Vec<BodyWeightEntry> {
     let mut stmt = conn
-        .prepare("SELECT date,weight_kg,note FROM body_weights ORDER BY date")
+        .prepare("SELECT date,weight_kg,note FROM body_weights WHERE profile_id=?1 ORDER BY date")
         .expect("prepare body_weights");
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(params![profile_id], |row| {
             Ok(BodyWeightEntry {
                 date: row.get(0)?,
                 weight_kg: row.get(1)?,
@@ -137,12 +470,12 @@ fn load_body_weights(conn: &Connection) -> Vec<BodyWeightEntry> {
     rows.filter_map(|r| r.ok()).collect()
 }
 
-fn load_activities(conn: &Connection) -> Vec<DayActivity> {
+fn load_activities(conn: &Connection, profile_id: &str) -> Vec<DayActivity> {
     let mut stmt = conn
-        .prepare("SELECT date,move_kcal,exercise_min,stand_hours,steps FROM activities ORDER BY date")
+        .prepare("SELECT date,move_kcal,exercise_min,stand_hours,steps FROM activities WHERE profile_id=?1 ORDER BY date")
         .expect("prepare activities");
     let rows = stmt
-        .query_map([], |row| {
+        .query_map(params![profile_id], |row| {
             Ok(DayActivity {
                 date: row.get(0)?,
                 move_kcal: row.get(1)?,
@@ -155,11 +488,17 @@ fn load_activities(conn: &Connection) -> Vec<DayActivity> {
     rows.filter_map(|r| r.ok()).collect()
 }
 
-fn upsert_session(conn: &Connection, s: &Session) -> rusqlite::Result<()> {
+fn upsert_session(conn: &Connection, profile_id: &str, s: &Session) -> rusqlite::Result<()> {
+    if let Some(owner) = session_owner(conn, &s.id) {
+        if owner != profile_id {
+            return Err(rusqlite::Error::InvalidColumnIndex(0));
+        }
+    }
     conn.execute(
-        "INSERT INTO sessions (id,date,title,data) VALUES (?1,?2,?3,?4)
-         ON CONFLICT(id) DO UPDATE SET date=excluded.date, title=excluded.title, data=excluded.data",
-        params![s.id, s.date, s.title, serde_json::to_string(s).unwrap_or_default()],
+        "INSERT INTO sessions (id,date,title,data,profile_id) VALUES (?1,?2,?3,?4,?5)
+         ON CONFLICT(id) DO UPDATE SET date=excluded.date, title=excluded.title, data=excluded.data
+         WHERE sessions.profile_id = excluded.profile_id",
+        params![s.id, s.date, s.title, serde_json::to_string(s).unwrap_or_default(), profile_id],
     )?;
     Ok(())
 }
@@ -167,9 +506,12 @@ fn upsert_session(conn: &Connection, s: &Session) -> rusqlite::Result<()> {
 async fn health(State(db): State<AppState>) -> Json<Value> {
     let conn = db.conn.lock().unwrap();
     let exercises: i64 = conn.query_row("SELECT COUNT(*) FROM exercises", [], |r| r.get(0)).unwrap_or(0);
-    let sessions: i64 = conn.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)).unwrap_or(0);
-    let body_weights: i64 = conn.query_row("SELECT COUNT(*) FROM body_weights", [], |r| r.get(0)).unwrap_or(0);
-    Json(json!({"ok": true, "service": "fitness", "version": "0.2.0", "exercises": exercises, "sessions": sessions, "body_weights": body_weights, "routines": starter_routines().len()}))
+    let users: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap_or(0);
+    Json(json!({
+        "ok": true, "service": "fitness", "version": "0.3.0",
+        "exercises": exercises, "routines": starter_routines().len(), "users": users,
+        "auth": "password accounts required for data APIs; passkey credential store ready (platform verification pending)"
+    }))
 }
 
 #[derive(Deserialize)]
@@ -209,8 +551,13 @@ async fn get_exercise(
 
 async fn create_exercise(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(mut ex): Json<Exercise>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    {
+        let conn = db.conn.lock().unwrap();
+        auth_user(&conn, &headers)?;
+    }
     ex.custom = true;
     if ex.id.trim().is_empty() {
         ex.id = ex.name.to_lowercase().replace(' ', "-");
@@ -227,9 +574,11 @@ struct ImportCatalogPayload {
 
 async fn import_catalog(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<ImportCatalogPayload>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
+    auth_user(&conn, &headers)?;
     let mut imported = 0usize;
     let mut errors: Vec<String> = Vec::new();
     for v in &payload.exercises {
@@ -242,7 +591,7 @@ async fn import_catalog(
             Err(e) => errors.push(e),
         }
     }
-    Json(json!({"imported": imported, "errors": errors}))
+    Ok(Json(json!({"imported": imported, "errors": errors})))
 }
 
 #[derive(Deserialize)]
@@ -299,37 +648,48 @@ struct LimitQuery {
 
 async fn list_sessions(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<LimitQuery>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    let mut sessions = load_sessions(&conn);
+    let user = auth_user(&conn, &headers)?;
+    let mut sessions = load_sessions(&conn, &user.id);
     let limit = q.limit.unwrap_or(50).max(1) as usize;
     sessions.reverse();
     sessions.truncate(limit);
-    Json(json!({"count": sessions.len(), "sessions": sessions}))
+    Ok(Json(json!({"count": sessions.len(), "sessions": sessions})))
 }
 
 async fn save_session(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(session): Json<Session>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    let prior: Vec<Session> = load_sessions(&conn)
+    let user = auth_user(&conn, &headers)?;
+    if let Some(owner) = session_owner(&conn, &session.id) {
+        if owner != user.id {
+            return Err(err(StatusCode::FORBIDDEN, "session belongs to another profile"));
+        }
+    }
+    let prior: Vec<Session> = load_sessions(&conn, &user.id)
         .into_iter()
         .filter(|s| s.id != session.id)
         .collect();
     let prs = detect_prs(&prior, &session);
-    upsert_session(&conn, &session).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    upsert_session(&conn, &user.id, &session).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"saved": session.id, "prs": prs})))
 }
 
 
 async fn get_session(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    match load_session_by_id(&conn, &id) {
+    let user = auth_user(&conn, &headers)?;
+    match load_session_by_id(&conn, &user.id, &id) {
         Some(s) => Ok(Json(json!(s))),
         None => Err(err(StatusCode::NOT_FOUND, "session not found")),
     }
@@ -337,20 +697,22 @@ async fn get_session(
 
 async fn update_session(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(mut session): Json<Session>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     session.id = id.clone();
     let conn = db.conn.lock().unwrap();
-    if load_session_by_id(&conn, &id).is_none() {
+    let user = auth_user(&conn, &headers)?;
+    if load_session_by_id(&conn, &user.id, &id).is_none() {
         return Err(err(StatusCode::NOT_FOUND, "session not found"));
     }
-    let prior: Vec<Session> = load_sessions(&conn)
+    let prior: Vec<Session> = load_sessions(&conn, &user.id)
         .into_iter()
         .filter(|s| s.id != session.id)
         .collect();
     let prs = detect_prs(&prior, &session);
-    upsert_session(&conn, &session).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    upsert_session(&conn, &user.id, &session).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"saved": session.id, "prs": prs, "session": session})))
 }
 
@@ -363,11 +725,13 @@ struct PatchSessionPayload {
 
 async fn patch_session(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
     Json(patch): Json<PatchSessionPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    let mut session = load_session_by_id(&conn, &id)
+    let user = auth_user(&conn, &headers)?;
+    let mut session = load_session_by_id(&conn, &user.id, &id)
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "session not found"))?;
     if let Some(date) = &patch.date {
         if !session.reschedule(date) {
@@ -380,17 +744,19 @@ async fn patch_session(
     if let Some(notes) = &patch.notes {
         session.notes = notes.clone();
     }
-    upsert_session(&conn, &session).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    upsert_session(&conn, &user.id, &session).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"saved": session.id, "session": session})))
 }
 
 async fn delete_session(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
     let n = conn
-        .execute("DELETE FROM sessions WHERE id=?1", params![id])
+        .execute("DELETE FROM sessions WHERE id=?1 AND profile_id=?2", params![id, user.id])
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     if n == 0 {
         Err(err(StatusCode::NOT_FOUND, "session not found"))
@@ -403,16 +769,18 @@ async fn delete_session(
 
 async fn guided_start(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(session): Json<Session>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    let history: Vec<Session> = load_sessions(&conn)
+    let user = auth_user(&conn, &headers)?;
+    let history: Vec<Session> = load_sessions(&conn, &user.id)
         .into_iter()
         .filter(|s| s.id != session.id)
         .collect();
     let mut guided = GuidedSession::new(session);
     guided.autofill_from_history(&history);
-    Json(guided.snapshot())
+    Ok(Json(guided.snapshot()))
 }
 
 #[derive(Deserialize)]
@@ -426,13 +794,15 @@ struct GuidedRoutinePayload {
 
 async fn guided_routine(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(p): Json<GuidedRoutinePayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let id = p.id.unwrap_or_else(|| format!("{}-day{}-{}", p.routine_id, p.day_index, p.date));
     let session = routine_session(&p.routine_id, p.day_index, &p.date, id)
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "routine or day not found"))?;
     let conn = db.conn.lock().unwrap();
-    let history: Vec<Session> = load_sessions(&conn)
+    let user = auth_user(&conn, &headers)?;
+    let history: Vec<Session> = load_sessions(&conn, &user.id)
         .into_iter()
         .filter(|s| s.id != session.id)
         .collect();
@@ -502,19 +872,21 @@ async fn routine_session_handler(
 
 async fn save_body_weight(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(entry): Json<BodyWeightEntry>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     if fitness_core::date_to_day_number(&entry.date).is_none() {
         return Err(err(StatusCode::BAD_REQUEST, "invalid date (expected YYYY-MM-DD)"));
     }
     let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
     conn.execute(
-        "INSERT INTO body_weights (date,weight_kg,note) VALUES (?1,?2,?3)
-         ON CONFLICT(date) DO UPDATE SET weight_kg=excluded.weight_kg, note=excluded.note",
-        params![entry.date, entry.weight_kg, entry.note],
+        "INSERT INTO body_weights (profile_id,date,weight_kg,note) VALUES (?1,?2,?3,?4)
+         ON CONFLICT(profile_id,date) DO UPDATE SET weight_kg=excluded.weight_kg, note=excluded.note",
+        params![user.id, entry.date, entry.weight_kg, entry.note],
     )
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    let entries = load_body_weights(&conn);
+    let entries = load_body_weights(&conn, &user.id);
     Ok(Json(json!({"saved": entry.date, "stats": body_weight_stats(&entries), "entries": entries})))
 }
 
@@ -526,60 +898,70 @@ struct BodyWeightQuery {
 
 async fn list_body_weight(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<BodyWeightQuery>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    let entries = load_body_weights(&conn);
+    let user = auth_user(&conn, &headers)?;
+    let entries = load_body_weights(&conn, &user.id);
     let goal = match (q.target_kg, q.weekly_rate_kg) {
         (Some(t), Some(r)) => Some(BodyWeightGoal { target_kg: t, weekly_rate_kg: r }),
         _ => None,
     };
-    Json(json!({
+    Ok(Json(json!({
         "entries": entries,
         "stats": body_weight_stats(&entries),
         "goal": goal,
         "chart": body_weight_chart(&entries, goal),
-    }))
+    })))
 }
 
 // ---------- Progress depth ----------
 
 async fn heatmap_handler(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<DateQuery>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let end = q.date.unwrap_or_else(|| chrono_today());
     let conn = db.conn.lock().unwrap();
-    let cells = year_heatmap(&load_activities(&conn), &load_sessions(&conn), &end);
-    Json(json!({"end_date": end, "cells": cells}))
+    let user = auth_user(&conn, &headers)?;
+    let cells = year_heatmap(&load_activities(&conn, &user.id), &load_sessions(&conn, &user.id), &end);
+    Ok(Json(json!({"end_date": end, "cells": cells})))
 }
 
 async fn muscle_map_handler(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<DateQuery>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let date = q.date.unwrap_or_else(|| chrono_today());
     let conn = db.conn.lock().unwrap();
-    let map = muscle_map(&load_sessions(&conn), &load_catalog(&conn), &date);
-    Json(json!({"date": date, "muscle_map": map}))
+    let user = auth_user(&conn, &headers)?;
+    let map = muscle_map(&load_sessions(&conn, &user.id), &load_catalog(&conn), &date);
+    Ok(Json(json!({"date": date, "muscle_map": map})))
 }
 
-async fn one_rm_all_handler(State(db): State<AppState>) -> Json<Value> {
+async fn one_rm_all_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    Json(json!({"curves": all_one_rm_curves(&load_sessions(&conn))}))
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"curves": all_one_rm_curves(&load_sessions(&conn, &user.id))})))
 }
 
 async fn one_rm_handler(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<String>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    Json(json!({"exercise_id": id, "curve": one_rm_curve(&load_sessions(&conn), &id)}))
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"exercise_id": id, "curve": one_rm_curve(&load_sessions(&conn, &user.id), &id)})))
 }
 
-async fn structural_handler(State(db): State<AppState>) -> Json<Value> {
+async fn structural_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    Json(json!({"rows": structural_balance(&load_sessions(&conn), &load_catalog(&conn))}))
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({"rows": structural_balance(&load_sessions(&conn, &user.id), &load_catalog(&conn))})))
 }
 
 #[derive(Deserialize)]
@@ -618,7 +1000,17 @@ struct SyncMergePayload {
     remote: SyncDoc,
 }
 
-async fn sync_merge(Json(p): Json<SyncMergePayload>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn sync_merge(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(p): Json<SyncMergePayload>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let uid = {
+        let conn = db.conn.lock().unwrap();
+        auth_user(&conn, &headers)?.id
+    };
+    authorize_doc_profile(&uid, &p.local.profile_id)?;
+    authorize_doc_profile(&uid, &p.remote.profile_id)?;
     match merge_docs(p.local, p.remote) {
         Ok(merged) => Ok(Json(json!({"merged": merged}))),
         Err(conflict) => Err((StatusCode::CONFLICT, Json(json!({"conflict": conflict})))),
@@ -632,7 +1024,18 @@ struct SyncFieldMergePayload {
     remote: SyncDoc,
 }
 
-async fn sync_merge_field(Json(p): Json<SyncFieldMergePayload>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn sync_merge_field(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(p): Json<SyncFieldMergePayload>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let uid = {
+        let conn = db.conn.lock().unwrap();
+        auth_user(&conn, &headers)?.id
+    };
+    authorize_doc_profile(&uid, &p.local.profile_id)?;
+    authorize_doc_profile(&uid, &p.remote.profile_id)?;
+    authorize_doc_profile(&uid, &p.base.profile_id)?;
     match merge_field_level(&p.base, p.local, p.remote) {
         Ok(merged) => Ok(Json(json!({"merged": merged}))),
         Err(conflict) => Err((StatusCode::CONFLICT, Json(json!({"conflict": conflict})))),
@@ -646,22 +1049,91 @@ struct PairingPayload {
     counter: u64,
 }
 
-async fn pairing_handler(Json(p): Json<PairingPayload>) -> Json<Value> {
-    Json(json!({"code": fitness_core::generate_pairing_code(&p.material, p.counter)}))
+async fn pairing_handler(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Json(p): Json<PairingPayload>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    {
+        let conn = db.conn.lock().unwrap();
+        auth_user(&conn, &headers)?;
+    }
+    Ok(Json(json!({"code": fitness_core::generate_pairing_code(&p.material, p.counter)})))
+}
+
+// Stored per-profile sync docs behind the merge contract: a PUT merges
+// against the stored revision (409-style conflict returns both sides),
+// a GET returns only the caller's own document.
+async fn sync_put_doc(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(mut doc): Json<SyncDoc>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    doc.id = id.clone();
+    if doc.profile_id.is_empty() {
+        doc.profile_id = user.id.clone();
+    }
+    authorize_doc_profile(&user.id, &doc.profile_id)?;
+    let stored = match load_sync_doc(&conn, &user.id, &id) {
+        Some(existing) => match merge_docs(existing, doc) {
+            Ok(m) => m,
+            Err(conflict) => return Err((StatusCode::CONFLICT, Json(json!({"conflict": conflict})))),
+        },
+        None => doc,
+    };
+    save_sync_doc(&conn, &stored).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    Ok(Json(json!({"stored": stored})))
+}
+
+async fn sync_get_doc(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    match load_sync_doc(&conn, &user.id, &id) {
+        Some(doc) => Ok(Json(json!(doc))),
+        None => Err(err(StatusCode::NOT_FOUND, "sync doc not found")),
+    }
+}
+
+async fn sync_list_docs(
+    State(db): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    let mut stmt = conn
+        .prepare("SELECT data FROM sync_docs WHERE profile_id=?1 ORDER BY doc_id")
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let rows = stmt
+        .query_map(params![user.id], |row| row.get::<_, String>(0))
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let docs: Vec<SyncDoc> = rows
+        .filter_map(|r| r.ok())
+        .filter_map(|s| serde_json::from_str(&s).ok())
+        .collect();
+    Ok(Json(json!({"count": docs.len(), "docs": docs})))
 }
 
 // ---------- Export / import ----------
 
-async fn export_handler(State(db): State<AppState>) -> Json<Value> {
+async fn export_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    Json(json!({
-        "version": "0.2.0",
+    let user = auth_user(&conn, &headers)?;
+    Ok(Json(json!({
+        "version": "0.3.0",
         "exported_at": chrono_today(),
+        "profile_id": user.id,
         "exercises": load_catalog(&conn),
-        "sessions": load_sessions(&conn),
-        "activities": load_activities(&conn),
-        "body_weights": load_body_weights(&conn),
-    }))
+        "sessions": load_sessions(&conn, &user.id),
+        "activities": load_activities(&conn, &user.id),
+        "body_weights": load_body_weights(&conn, &user.id),
+    })))
 }
 
 fn csv_escape(s: &str) -> String {
@@ -672,9 +1144,10 @@ fn csv_escape(s: &str) -> String {
     }
 }
 
-async fn export_sessions_csv(State(db): State<AppState>) -> Response {
+async fn export_sessions_csv(State(db): State<AppState>, req_headers: HeaderMap) -> Result<Response, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
-    let sessions = load_sessions(&conn);
+    let user = auth_user(&conn, &req_headers)?;
+    let sessions = load_sessions(&conn, &user.id);
     let mut out = String::from("date,title,exercise,weight_kg,reps,duration_sec,rpe,rir,kind,done\n");
     for s in &sessions {
         for b in &s.blocks {
@@ -700,14 +1173,16 @@ async fn export_sessions_csv(State(db): State<AppState>) -> Response {
     }
     let mut headers = axum::http::HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("text/csv; charset=utf-8"));
-    (headers, out).into_response()
+    Ok((headers, out).into_response())
 }
 
 async fn import_full_handler(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(v): Json<Value>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
     let arr = |key: &str| -> Vec<Value> {
         v.get(key).and_then(|x| x.as_array()).cloned().unwrap_or_default()
     };
@@ -721,7 +1196,10 @@ async fn import_full_handler(
     }
     for item in arr("sessions") {
         if let Ok(s) = serde_json::from_value::<Session>(item) {
-            if upsert_session(&conn, &s).is_ok() {
+            if session_owner(&conn, &s.id).map(|o| o != user.id).unwrap_or(false) {
+                continue;
+            }
+            if upsert_session(&conn, &user.id, &s).is_ok() {
                 counts["sessions"] = json!(counts["sessions"].as_u64().unwrap_or(0) + 1);
             }
         }
@@ -729,10 +1207,10 @@ async fn import_full_handler(
     for item in arr("activities") {
         if let Ok(a) = serde_json::from_value::<DayActivity>(item) {
             let _ = conn.execute(
-                "INSERT INTO activities (date,move_kcal,exercise_min,stand_hours,steps) VALUES (?1,?2,?3,?4,?5)
-                 ON CONFLICT(date) DO UPDATE SET move_kcal=excluded.move_kcal, exercise_min=excluded.exercise_min,
+                "INSERT INTO activities (profile_id,date,move_kcal,exercise_min,stand_hours,steps) VALUES (?1,?2,?3,?4,?5,?6)
+                 ON CONFLICT(profile_id,date) DO UPDATE SET move_kcal=excluded.move_kcal, exercise_min=excluded.exercise_min,
                    stand_hours=excluded.stand_hours, steps=excluded.steps",
-                params![a.date, a.move_kcal, a.exercise_min, a.stand_hours, a.steps],
+                params![user.id, a.date, a.move_kcal, a.exercise_min, a.stand_hours, a.steps],
             );
             counts["activities"] = json!(counts["activities"].as_u64().unwrap_or(0) + 1);
         }
@@ -740,14 +1218,14 @@ async fn import_full_handler(
     for item in arr("body_weights") {
         if let Ok(e) = serde_json::from_value::<BodyWeightEntry>(item) {
             let _ = conn.execute(
-                "INSERT INTO body_weights (date,weight_kg,note) VALUES (?1,?2,?3)
-                 ON CONFLICT(date) DO UPDATE SET weight_kg=excluded.weight_kg, note=excluded.note",
-                params![e.date, e.weight_kg, e.note],
+                "INSERT INTO body_weights (profile_id,date,weight_kg,note) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(profile_id,date) DO UPDATE SET weight_kg=excluded.weight_kg, note=excluded.note",
+                params![user.id, e.date, e.weight_kg, e.note],
             );
             counts["body_weights"] = json!(counts["body_weights"].as_u64().unwrap_or(0) + 1);
         }
     }
-    Json(json!({"imported": counts}))
+    Ok(Json(json!({"imported": counts})))
 }
 
 #[derive(Deserialize)]
@@ -761,14 +1239,16 @@ struct ActivityPayload {
 
 async fn save_activity(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(a): Json<ActivityPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
     conn.execute(
-        "INSERT INTO activities (date,move_kcal,exercise_min,stand_hours,steps) VALUES (?1,?2,?3,?4,?5)
-         ON CONFLICT(date) DO UPDATE SET move_kcal=excluded.move_kcal, exercise_min=excluded.exercise_min,
+        "INSERT INTO activities (profile_id,date,move_kcal,exercise_min,stand_hours,steps) VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(profile_id,date) DO UPDATE SET move_kcal=excluded.move_kcal, exercise_min=excluded.exercise_min,
            stand_hours=excluded.stand_hours, steps=excluded.steps",
-        params![a.date, a.move_kcal, a.exercise_min, a.stand_hours, a.steps],
+        params![user.id, a.date, a.move_kcal, a.exercise_min, a.stand_hours, a.steps],
     )
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(json!({"saved": a.date})))
@@ -781,19 +1261,21 @@ struct DateQuery {
 
 async fn rings_handler(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<DateQuery>,
-) -> Json<Value> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let goals = RingGoals::default();
     let date = q.date.unwrap_or_else(|| chrono_today());
     let conn = db.conn.lock().unwrap();
-    let activities = load_activities(&conn);
+    let user = auth_user(&conn, &headers)?;
+    let activities = load_activities(&conn, &user.id);
     let day = activities
         .iter()
         .find(|d| d.date == date)
         .cloned()
         .unwrap_or(DayActivity { date: date.clone(), move_kcal: 0.0, exercise_min: 0.0, stand_hours: 0.0, steps: 0 });
     let rings = compute_rings(&day, goals);
-    Json(json!({"date": date, "goals": goals, "day": day, "rings": rings, "streak": current_streak(&activities, goals)}))
+    Ok(Json(json!({"date": date, "goals": goals, "day": day, "rings": rings, "streak": current_streak(&activities, goals)})))
 }
 
 fn chrono_today() -> String {
@@ -816,33 +1298,34 @@ fn chrono_today() -> String {
     format!("{:04}-{:02}-{:02}", y, m, d)
 }
 
-async fn progress_handler(State(db): State<AppState>) -> Json<Value> {
+async fn progress_handler(State(db): State<AppState>, headers: HeaderMap) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let goals = RingGoals::default();
     let conn = db.conn.lock().unwrap();
-    let activities = load_activities(&conn);
-    let sessions = load_sessions(&conn);
+    let user = auth_user(&conn, &headers)?;
+    let activities = load_activities(&conn, &user.id);
+    let sessions = load_sessions(&conn, &user.id);
     let mut total_prs = 0usize;
     for i in 0..sessions.len() {
         total_prs += detect_prs(&sessions[..i], &sessions[i]).len();
     }
     let today = chrono_today();
     let catalog = load_catalog(&conn);
-    let body_weights = load_body_weights(&conn);
-    Json(json!({
+    let body_weights = load_body_weights(&conn, &user.id);
+    Ok(Json(json!({
         "trends": trend_comparison(&activities),
         "streak": current_streak(&activities, goals),
         "awards": evaluate_awards(&activities, goals, sessions.len() as u32, total_prs as u32),
         "total_workouts": sessions.len(),
         "total_prs": total_prs,
         "activities": activities,
-        "heatmap": year_heatmap(&load_activities(&conn), &sessions, &today),
+        "heatmap": year_heatmap(&load_activities(&conn, &user.id), &sessions, &today),
         "muscle_map": muscle_map(&sessions, &catalog, &today),
         "structural_balance": structural_balance(&sessions, &catalog),
         "body_weight": {
             "entries": body_weights,
             "stats": body_weight_stats(&body_weights),
         },
-    }))
+    })))
 }
 
 #[derive(Deserialize)]
@@ -887,13 +1370,22 @@ struct CsvPayload {
 
 async fn import_csv_handler(
     State(db): State<AppState>,
+    headers: HeaderMap,
     Json(p): Json<CsvPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let sessions = parse_strong_hevy_csv(&p.csv).map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
     let conn = db.conn.lock().unwrap();
+    let user = auth_user(&conn, &headers)?;
+    for s in &sessions {
+        if let Some(owner) = session_owner(&conn, &s.id) {
+            if owner != user.id {
+                return Err(err(StatusCode::FORBIDDEN, "session belongs to another profile"));
+            }
+        }
+    }
     let mut ids = Vec::new();
     for s in &sessions {
-        upsert_session(&conn, s).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        upsert_session(&conn, &user.id, s).map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
         ids.push(s.id.clone());
     }
     Ok(Json(json!({"imported_sessions": sessions.len(), "session_ids": ids})))
@@ -940,12 +1432,26 @@ async fn main() {
             body_part TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '',
             instructions_json TEXT NOT NULL DEFAULT '[]', custom INTEGER NOT NULL DEFAULT 0, media_ref TEXT);
          CREATE TABLE IF NOT EXISTS sessions (
-            id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL);
+            id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, data TEXT NOT NULL,
+            profile_id TEXT NOT NULL DEFAULT 'local');
          CREATE TABLE IF NOT EXISTS activities (
-            date TEXT PRIMARY KEY, move_kcal REAL NOT NULL DEFAULT 0, exercise_min REAL NOT NULL DEFAULT 0,
-            stand_hours REAL NOT NULL DEFAULT 0, steps INTEGER NOT NULL DEFAULT 0);
+            profile_id TEXT NOT NULL DEFAULT 'local', date TEXT NOT NULL, move_kcal REAL NOT NULL DEFAULT 0, exercise_min REAL NOT NULL DEFAULT 0,
+            stand_hours REAL NOT NULL DEFAULT 0, steps INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(profile_id, date));
          CREATE TABLE IF NOT EXISTS body_weights (
-            date TEXT PRIMARY KEY, weight_kg REAL NOT NULL, note TEXT NOT NULL DEFAULT '');",
+            profile_id TEXT NOT NULL DEFAULT 'local', date TEXT NOT NULL, weight_kg REAL NOT NULL, note TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY(profile_id, date));
+         CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL DEFAULT '',
+            password_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS credentials (
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL, credential_id TEXT UNIQUE,
+            public_key TEXT NOT NULL DEFAULT '', sign_count INTEGER NOT NULL DEFAULT 0,
+            transports_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, last_used_at TEXT);
+         CREATE TABLE IF NOT EXISTS auth_sessions (
+            token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS sync_docs (
+            profile_id TEXT NOT NULL, doc_id TEXT NOT NULL, revision INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, PRIMARY KEY(profile_id, doc_id));",
     )
     .expect("create schema");
     // Migrate DBs created before the media list existed.
@@ -960,6 +1466,39 @@ async fn main() {
             conn.execute("ALTER TABLE exercises ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'", [])
                 .expect("add media_json");
         }
+    }
+    // v0.3 migrations: pre-account rows keep working under the legacy
+    // profile 'local' until an authenticated user claims them
+    // (POST /api/auth/claim-legacy). Nothing is dropped or rewritten.
+    if !table_column_names(&conn, "sessions").iter().any(|c| c == "profile_id") {
+        conn.execute("ALTER TABLE sessions ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'local'", [])
+            .expect("add sessions.profile_id");
+    }
+    let _ = conn.execute("CREATE INDEX IF NOT EXISTS idx_sessions_profile ON sessions(profile_id, date)", []);
+    if !table_column_names(&conn, "body_weights").iter().any(|c| c == "profile_id") {
+        conn.execute_batch(
+            "CREATE TABLE body_weights_new (
+                profile_id TEXT NOT NULL DEFAULT 'local', date TEXT NOT NULL, weight_kg REAL NOT NULL,
+                note TEXT NOT NULL DEFAULT '', PRIMARY KEY(profile_id, date));
+             INSERT OR IGNORE INTO body_weights_new (profile_id,date,weight_kg,note)
+                SELECT 'local', date, weight_kg, note FROM body_weights;
+             DROP TABLE body_weights;
+             ALTER TABLE body_weights_new RENAME TO body_weights;",
+        )
+        .expect("migrate body_weights to per-profile PK");
+    }
+    if !table_column_names(&conn, "activities").iter().any(|c| c == "profile_id") {
+        conn.execute_batch(
+            "CREATE TABLE activities_new (
+                profile_id TEXT NOT NULL DEFAULT 'local', date TEXT NOT NULL, move_kcal REAL NOT NULL DEFAULT 0,
+                exercise_min REAL NOT NULL DEFAULT 0, stand_hours REAL NOT NULL DEFAULT 0, steps INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(profile_id, date));
+             INSERT OR IGNORE INTO activities_new (profile_id,date,move_kcal,exercise_min,stand_hours,steps)
+                SELECT 'local', date, move_kcal, exercise_min, stand_hours, steps FROM activities;
+             DROP TABLE activities;
+             ALTER TABLE activities_new RENAME TO activities;",
+        )
+        .expect("migrate activities to per-profile PK");
     }
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM exercises", [], |r| r.get(0)).unwrap_or(0);
     if count == 0 {
@@ -977,6 +1516,12 @@ async fn main() {
         .route("/manifest.webmanifest", get(manifest_handler))
         .route("/sw.js", get(sw_handler))
         .route("/api/health", get(health))
+        .route("/api/auth/register", post(register_handler))
+        .route("/api/auth/login", post(login_handler))
+        .route("/api/auth/logout", post(logout_handler))
+        .route("/api/auth/me", get(me_handler))
+        .route("/api/auth/claim-legacy", post(claim_legacy_handler))
+        .route("/api/auth/passkey/status", get(passkey_status_handler))
         .route("/api/exercises", get(list_exercises).post(create_exercise))
         .route("/api/exercises/{id}", get(get_exercise))
         .route("/api/catalog/import-opengym", post(import_catalog))
@@ -1000,6 +1545,8 @@ async fn main() {
         .route("/api/sync/merge", post(sync_merge))
         .route("/api/sync/merge-field", post(sync_merge_field))
         .route("/api/sync/pairing-code", post(pairing_handler))
+        .route("/api/sync/docs", get(sync_list_docs))
+        .route("/api/sync/docs/{id}", get(sync_get_doc).put(sync_put_doc))
         .route("/api/export", get(export_handler))
         .route("/api/export/sessions.csv", get(export_sessions_csv))
         .route("/api/import/full", post(import_full_handler))

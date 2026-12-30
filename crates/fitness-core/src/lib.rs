@@ -6,9 +6,10 @@
 //! plan generation with volume landmarks and deloads, guided-session pacing
 //! with auto-fill, PR / 1RM / plate / warm-up / rest-timer performance tools,
 //! Apple-Fitness-style activity rings, trends, streaks and awards, and
-//! Strong/Hevy + openGym-catalogue importers. The JSON shape is the
+//! Strong/Hevy + openGym-catalogue importers, password/session accounts with a passkey-ready credential store (auth.rs). The JSON shape is the
 //! cross-language contract for future UniFFI native shells (iOS/Android/watch).
 
+pub mod auth;
 pub mod catalog;
 pub mod engine;
 pub mod import;
@@ -19,6 +20,13 @@ pub mod rings;
 pub mod routines;
 pub mod sync;
 
+pub use auth::{
+    authenticate_account, authorize_profile, constant_time_eq, dummy_password_hash, hash_password,
+    hash_session_token, hex_decode, hex_encode, iterations_in_hash, new_profile_id, normalize_email,
+    pbkdf2_sha256, register_account, session_expiry, session_is_valid, session_token_from_entropy,
+    sha256_hex, validate_password, verify_password, AuthError, Credential, CredentialStore, UserAccount,
+    DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID, PASSWORD_MIN_LEN, SESSION_TTL_SECS,
+};
 pub use catalog::{
     apply_media_base, apply_media_base_to_exercise, exercise_media_urls, import_opengym_json,
     opengym_media_refs, search_catalog, seed_catalog,

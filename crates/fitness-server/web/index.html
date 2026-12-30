@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="topbar">
+<header class="topbar hidden" id="appHeader">
   <div class="brand"><span class="logo"></span> Fitness</div>
   <nav class="tabs" id="topTabs">
     <button data-tab="summary" class="active">Summary</button>
@@ -17,9 +17,38 @@
     <button data-tab="plan">Plan</button>
     <button data-tab="progress">Progress</button>
   </nav>
+  <div class="user-box">
+    <span id="userLine" class="muted small"></span>
+    <button id="logoutBtn" type="button">Log out</button>
+  </div>
 </header>
 
-<main>
+<section id="authGate" class="auth-gate">
+  <div class="card auth-card">
+    <div class="brand auth-brand"><span class="logo"></span> Fitness</div>
+    <p class="muted">Sign in to see your sessions, rings and progress. Your data stays separate from every other account on this server.</p>
+    <div class="auth-toggle" role="tablist" aria-label="Account">
+      <button id="showLoginBtn" type="button" class="active">Sign in</button>
+      <button id="showRegisterBtn" type="button">Create account</button>
+    </div>
+    <form id="loginForm">
+      <label>Email<input name="email" type="email" autocomplete="email" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+    <form id="registerForm" class="hidden">
+      <label>Display name (optional)<input name="display_name" type="text" autocomplete="name"></label>
+      <label>Email<input name="email" type="email" autocomplete="email" required></label>
+      <label>Password<input name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button class="primary" type="submit">Create account</button>
+    </form>
+    <p id="authError" class="auth-error" role="alert"></p>
+    <button id="passkeyBtn" type="button" class="passkey-btn">Use a passkey</button>
+    <p id="passkeyStatus" class="muted small"></p>
+  </div>
+</section>
+
+<main id="appMain" class="hidden">
   <section id="tab-summary" class="tab-page">
     <h1>Today</h1>
     <p class="date-line" id="todayLine"></p>
@@ -220,7 +249,7 @@
   </section>
 </main>
 
-<nav class="bottom-nav" id="bottomTabs">
+<nav class="bottom-nav hidden" id="bottomTabs">
   <button data-tab="summary" class="active">Summary</button>
   <button data-tab="workout">Workout</button>
   <button data-tab="plan">Plan</button>

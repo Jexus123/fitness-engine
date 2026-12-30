@@ -29,6 +29,7 @@ openGym clone's exercise catalogue into it locally.
 | Self-hosting | Docker (Node) | Files + sync tools | Single binary | Browser only | **Single static binary + SQLite, one `docker run`** |
 | Imports | — | Strong/Hevy | — | Backup export | **Strong + Hevy CSV import into the session tree** |
 | Platforms | iOS/Android/watch/web | Native iOS/watch/Android | iOS + PWA | PWA only | **Installable PWA today; pure-Rust core + JSON contract is UniFFI-ready for native iOS/Android/watch shells (next step, see Roadmap)** |
+| Accounts / sync | Passkeys + field-merge sync | — | — | — | **Password accounts + hashed session tokens, per-profile isolation, stored sync docs with merge/conflict handling; passkey-ready credential store (platform assertion verification still pending native shells)** |
 
 ## Architecture
 
@@ -41,18 +42,21 @@ crates/fitness-core      pure Rust, no I/O — the engine
   rings.rs               Apple-style rings, trends, streaks, awards
   progress.rs            year heatmap, 3-mode muscle map, 1RM curves, structural balance, body-weight stats/goal chart
   routines.rs            starter routines (PPL, Upper/Lower, Full Body, 5x5) loadable as sessions
-  sync.rs                per-profile SyncDoc, revision + field-level merge, pairing codes (foundation)
+  sync.rs                per-profile SyncDoc, revision + field-level merge, pairing codes
+  auth.rs                PBKDF2-HMAC-SHA256 password credentials, hashed session tokens, per-profile guard, passkey-ready credential store
   import.rs              Strong/Hevy CSV → session tree
 crates/fitness-server    Axum + SQLite single binary
-  API + embedded PWA (Summary rings, Workout builder + rest timer,
-  Plan generator, Progress trends/awards)
+  API + embedded PWA (account gate, Summary rings, Workout builder + rest timer,
+  Plan generator, Progress trends/awards). Data APIs are per-profile behind
+  session-token auth; catalogue reads and stateless tools stay public.
 ```
 
 ## Run it
 
 ```bash
 cargo run --release -p fitness-server
-# open http://127.0.0.1:8080
+# open http://127.0.0.1:8080 and create an account in the PWA
+# (data APIs then need Authorization: Bearer <token> or the fitness_session cookie)
 ```
 
 Or with Docker:
@@ -62,7 +66,7 @@ docker build -t fitness .
 docker run -p 8080:8080 -v fitness-data:/data fitness
 ```
 
-Environment: `FITNESS_PORT` (default `8080`), `FITNESS_DB` (default `fitness.db`), `FITNESS_MEDIA_BASE_URL` (optional base URL serving an openGym checkout's `catalogue/media/` tree, so imported exercises animate by reference).
+Environment: `FITNESS_PORT` (default `8080`), `FITNESS_DB` (default `fitness.db`), `FITNESS_MEDIA_BASE_URL` (optional base URL serving an openGym checkout's `catalogue/media/` tree, so imported exercises animate by reference), `FITNESS_COOKIE_SECURE=1` (mark the session cookie `Secure` behind TLS), `FITNESS_WEBAUTHN_RP_ID` (reported by `/api/auth/passkey/status` once platform passkey verification is wired).
 
 ## Import your openGym catalogue (optional)
 
@@ -84,7 +88,10 @@ PY
 
 ## API highlights
 
-- `GET /api/health` — service status + counts
+- `GET /api/health` — service status (public; no per-user counts)
+- `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` — password accounts; opaque session tokens (only SHA-256 hashes stored, 30-day TTL, Bearer header or `fitness_session` cookie)
+- `POST /api/auth/claim-legacy` — signed-in user claims pre-account (`local` profile) data after upgrading an old database
+- `GET /api/auth/passkey/status` — honest passkey readiness report (credential store ready; assertion verification needs native platform integration, no client blob is accepted as proof)
 - `GET /api/exercises?q=&muscle=&equipment=` — library search (body-map filtering by muscle)
 - `POST /api/exercises` — add a custom exercise
 - `POST /api/catalog/import-opengym` — bulk-import openGym catalogue JSON
@@ -99,7 +106,8 @@ PY
 - `GET /api/progress` — trends, streak, awards, heatmap, muscle map, structural balance, body weight
 - `GET /api/progress/heatmap|muscle-map|structural-balance`, `GET /api/progress/one-rm[/{exercise_id}]` — progress depth
 - `POST /api/progression/advice` — named progressions (linear/Greyskull/double/triple/time) with explanations
-- `POST /api/sync/merge`, `POST /api/sync/merge-field`, `POST /api/sync/pairing-code` — sync merge + pairing-code foundations (409 on conflict, nothing discarded)
+- `POST /api/sync/merge`, `POST /api/sync/merge-field`, `POST /api/sync/pairing-code` — sync merge + pairing (authenticated, profile-checked; 409 on conflict, nothing discarded)
+- `PUT|GET /api/sync/docs/{id}`, `GET /api/sync/docs` — stored per-profile sync documents (PUT merges against the stored revision)
 - `GET /api/export`, `GET /api/export/sessions.csv`, `POST /api/import/full` — full JSON/CSV data freedom
 - `POST /api/tools/plates|one-rep-max|warmup` — lifter's calculator tools
 - `POST /api/import/strong-hevy` — import Strong/Hevy CSV history
@@ -117,7 +125,10 @@ generation, deload/volume logic, guided auto-fill/skip/RIR/snapshot, PR detectio
 closure, streaks, awards, 12-week trends, year heatmap levels, the three-mode
 muscle map partition, per-exercise 1RM curves, structural balance, body-weight
 stats and goal pacing, starter routines backed by the seed catalogue, sync
-field-level merge/conflicts/tombstones and pairing codes, and Strong/Hevy CSV import.
+field-level merge/conflicts/tombstones and pairing codes, Strong/Hevy CSV import,
+and accounts: PBKDF2 test vectors, register/login + duplicate/weak/unknown-email
+rules, hashed expiring session tokens, the per-profile isolation guard, and the
+passkey-ready credential store (binding, ownership, sign-count rollback).
 
 ## Roadmap (honest remaining work)
 
@@ -127,11 +138,16 @@ field-level merge/conflicts/tombstones and pairing codes, and Strong/Hevy CSV im
 2. **Animated media** — the catalogue importer accepts media references; wiring the
    existing openGym WebP/MP4 library (from your clone) by reference is a hosting
    decision, not bundled here.
-3. **Accounts/sync proper** — landed as foundations: per-profile `SyncDoc`
-   merge (revision + field-level, tombstones, 409 conflicts) and pairing codes
-   in core + API. Still to build: passkey/password auth, per-profile server
-   storage behind that contract, and device pairing transport. The server
-   itself is still single-user local-first with no auth.
+3. **Accounts/sync proper** — landed: password registration/login with salted
+   PBKDF2-HMAC-SHA256 hashes (210k iterations, stored per hash), opaque session
+   tokens stored only as SHA-256 hashes (30-day TTL, Bearer or cookie), the PWA
+   account gate, and per-profile isolation of sessions, body weight, activities
+   and stored sync docs behind protected APIs (catalogue/tool reads stay public).
+   Pre-account databases migrate in place: old rows sit under the `local`
+   profile until a signed-in user claims them. Still to build: WebAuthn passkey
+   assertion verification in the native shells (the credential store is ready;
+   nothing here fakes it), email verification/password reset, login rate
+   limiting, and device-pairing transport beyond the pairing codes.
 4. **Live Activities / watch app** on the native shells; live route/GPS cardio
    (LiftFG-style) after that.
 5. **Apple-style content/social layer** — trainer video/audio/meditation,

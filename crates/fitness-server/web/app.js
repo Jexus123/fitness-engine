@@ -8,12 +8,123 @@ let restRemaining = 90;
 let guided = null;
 let editingId = null;
 
+const TOKEN_KEY = "fitness_token";
+function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; } }
+function setToken(token) { try { if (token) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ } }
+let authUser = null;
+let appInitialized = false;
+
 async function api(path, options) {
-  const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, options || {}));
+  const opts = Object.assign({}, options || {});
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  const token = getToken();
+  if (token) headers.Authorization = "Bearer " + token;
+  opts.headers = headers;
+  const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || ("Request failed: " + res.status));
+  if (!res.ok) {
+    if (res.status === 401 && path.indexOf("/api/auth/") !== 0) {
+      setToken("");
+      showAuthGate("Your session has expired. Sign in again.");
+    }
+    throw new Error(data.error || ("Request failed: " + res.status));
+  }
   return data;
 }
+
+/* ---------- auth gate ---------- */
+function setAuthMessage(message) {
+  const el = $("#authError");
+  if (el) el.textContent = message || "";
+}
+function showAuthGate(message) {
+  authUser = null;
+  appInitialized = false;
+  const gate = $("#authGate");
+  if (gate) gate.classList.remove("hidden");
+  ["appHeader", "appMain", "bottomTabs"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("hidden");
+  });
+  document.body.classList.add("auth-locked");
+  setAuthMessage(message || "");
+}
+function showApp(user) {
+  authUser = user || {};
+  const gate = $("#authGate");
+  if (gate) gate.classList.add("hidden");
+  ["appHeader", "appMain", "bottomTabs"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove("hidden");
+  });
+  document.body.classList.remove("auth-locked");
+  const line = $("#userLine");
+  if (line) line.textContent = authUser.display_name || authUser.email || "";
+  initApp();
+}
+function initApp() {
+  if (appInitialized) return;
+  appInitialized = true;
+  $("#todayLine").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
+  api("/api/health").then((h) => { $("#healthLine").textContent = h.exercises + " exercises in library - engine v" + h.version; }).catch(() => {});
+  loadRings();
+  loadExercises();
+  loadRoutines();
+  loadProgress();
+  if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }
+}
+function finishAuth(data) {
+  if (data && data.token) setToken(data.token);
+  setAuthMessage("");
+  showApp((data && data.user) || {});
+}
+function setAuthMode(register) {
+  const loginForm = $("#loginForm");
+  const registerForm = $("#registerForm");
+  if (loginForm) loginForm.classList.toggle("hidden", register);
+  if (registerForm) registerForm.classList.toggle("hidden", !register);
+  const showLoginBtn = $("#showLoginBtn");
+  const showRegisterBtn = $("#showRegisterBtn");
+  if (showLoginBtn) showLoginBtn.classList.toggle("active", !register);
+  if (showRegisterBtn) showRegisterBtn.classList.toggle("active", register);
+  setAuthMessage("");
+}
+const showLoginBtn0 = $("#showLoginBtn");
+if (showLoginBtn0) showLoginBtn0.addEventListener("click", () => setAuthMode(false));
+const showRegisterBtn0 = $("#showRegisterBtn");
+if (showRegisterBtn0) showRegisterBtn0.addEventListener("click", () => setAuthMode(true));
+const loginForm0 = $("#loginForm");
+if (loginForm0) loginForm0.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    const data = await api("/api/auth/login", { method: "POST", body: JSON.stringify({ email: f.elements.email.value, password: f.elements.password.value }) });
+    finishAuth(data);
+  } catch (e) { setAuthMessage(e.message); }
+});
+const registerForm0 = $("#registerForm");
+if (registerForm0) registerForm0.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target;
+  try {
+    const data = await api("/api/auth/register", { method: "POST", body: JSON.stringify({ email: f.elements.email.value, display_name: f.elements.display_name.value || "", password: f.elements.password.value }) });
+    finishAuth(data);
+  } catch (e) { setAuthMessage(e.message); }
+});
+const passkeyBtn0 = $("#passkeyBtn");
+if (passkeyBtn0) passkeyBtn0.addEventListener("click", async () => {
+  const out = $("#passkeyStatus");
+  try {
+    const data = await api("/api/auth/passkey/status");
+    if (out) out.textContent = data.webauthn_available ? "Passkeys are available on this server." : (data.note || "Passkey sign-in is not available yet; use your password.");
+  } catch (e) { if (out) out.textContent = e.message; }
+});
+const logoutBtn0 = $("#logoutBtn");
+if (logoutBtn0) logoutBtn0.addEventListener("click", async () => {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* clear locally either way */ }
+  setToken("");
+  showAuthGate("");
+});
 function fmtTime(sec) {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
@@ -510,10 +621,14 @@ $("#sessionList").addEventListener("click", async (ev) => {
 });
 
 /* ---------- init ---------- */
-$("#todayLine").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-api("/api/health").then((h) => { $("#healthLine").textContent = h.exercises + " exercises in library - " + h.sessions + " sessions saved - engine v" + h.version; }).catch(() => {});
-loadRings();
-loadExercises();
-loadRoutines();
-loadProgress();
-if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }
+async function boot() {
+  if (!getToken()) { showAuthGate(""); return; }
+  try {
+    const me = await api("/api/auth/me");
+    showApp(me.user || {});
+  } catch (e) {
+    setToken("");
+    showAuthGate("Sign in to continue.");
+  }
+}
+boot();

@@ -108,3 +108,16 @@ button.primary { background: var(--move); color: #fff; width: 100%; padding: 13p
 .exercise-row .ex-main { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .bw-row, .curve-row, .balance-row { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #2c2c2e; font-size: 14px; flex-wrap: wrap; }
 .bw-row:last-child, .curve-row:last-child, .balance-row:last-child { border-bottom: none; }
+
+.auth-gate { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.auth-card { width: min(420px, 100%); margin: 0; }
+.auth-brand { margin-bottom: 10px; }
+.auth-toggle { display: flex; gap: 8px; margin: 16px 0; }
+.auth-toggle button.active { background: var(--move); color: #fff; }
+.auth-card form { display: flex; flex-direction: column; gap: 12px; }
+.auth-error { color: var(--move); min-height: 20px; font-weight: 600; }
+.passkey-btn { width: 100%; }
+.user-box { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#userLine { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#logoutBtn { padding: 8px 12px; font-size: 13px; flex: none; }
+body.auth-locked { padding-bottom: 0; }
