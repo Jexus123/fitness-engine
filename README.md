@@ -28,9 +28,9 @@ openGym clone's exercise catalogue into it locally.
 | Exercise library | 5,600+ animated | Catalog JSON | Server catalog | Catalogue + video | **Seed catalogue ships in the binary; full openGym catalogue (6,554 catalogue files; 922 are female/variant stubs the importer skips cleanly, leaving ~5,632 base exercises) imports in one API call — media by reference** (openGym `catalogue/media/still|clip/<id>` layout, served via `FITNESS_MEDIA_BASE_URL`; media itself not bundled) |
 | Self-hosting | Docker (Node) | Files + sync tools | Single binary | Browser only | **Single static binary + SQLite, one `docker run`** |
 | Imports | — | Strong/Hevy | — | Backup export | **Strong + Hevy CSV import into the session tree** |
-| Platforms | iOS/Android/watch/web | Native iOS/watch/Android | iOS + PWA | PWA only | **Installable PWA today; pure-Rust core + JSON contract is UniFFI-ready for native iOS/Android/watch shells (next step, see Roadmap)** |
-| Accounts / sync | Passkeys + field-merge sync | — | — | — | **Password accounts + hashed session tokens, per-profile isolation, stored sync docs with merge/conflict handling; passkey-ready credential store (platform assertion verification still pending native shells)** |
-| Health data | HealthKit/Health Connect both ways (native apps) | HealthKit writes | Apple Health import | — | **Unified per-profile health engine in the server + PWA Health tab: activity intervals, vitals, sleep stages, workouts, characteristics, Apple export.xml import with idempotent dedup (live sensor capture arrives with the native shells — nothing here fakes it)** |
+| Platforms | iOS/Android/watch/web | Native iOS/watch/Android | iOS + PWA | PWA only | **XEN OS only (Rust-native): single-binary server + embedded PWA today; v0.9 adds the XEN sensor/HAL adapter layer and a full agent MCP surface so the on-device XEN agent drives everything. No iOS/Android shells by design** |
+| Accounts / sync | Passkeys + field-merge sync | — | — | — | **Password accounts + hashed session tokens, per-profile isolation, stored sync docs with merge/conflict handling; passkey-ready credential store (platform assertion verification pending the XEN system credential service)** |
+| Health data | HealthKit/Health Connect both ways (native apps) | HealthKit writes | Apple Health import | — | **Unified per-profile health engine in the server + PWA Health tab: activity intervals, vitals, sleep stages, workouts, characteristics, Apple export.xml import with idempotent dedup (live capture feeds the same contracts through the v0.9 XEN HAL adapter — HAL collection is refused until the matching capability probes present, and synthetic/test data stays labelled, so nothing here fakes measured readings)** |
 
 ## Architecture
 
@@ -48,7 +48,9 @@ crates/fitness-core      pure Rust, no I/O — the engine
   health.rs              unified health domain: 83 canonical kinds (Apple HealthKit / Health Connect / Huawei identifiers), unit conversion + ranges, sleep/workouts/characteristics, summaries, daily series, 90-vs-365d trends, reference-range flags, Apple Health export.xml parser
   insights.rs            v0.8 derived health: own transparent sleep score/consistency/debt, personal baselines, readiness, training load, BP 7-day protocol, glucose time-in-range, mobility trends, sleep vitals, coverage, correlations, longevity categories (+ labelled unvalidated age-gap experiment), race predictor, hearing dose, body-composition/cycle analysis, rule insights, per-kind goals; logged domains (GAD-7/PHQ-9, medications/adherence, manual labs) and sensor-ready record contracts (ECG/audiogram/clinical/continuous SpO2+respiratory/PPG/camera tests/live-HR) with required provenance — synthetic payloads stay labelled, nothing claims live capture
   import.rs              Strong/Hevy CSV → session tree
+  xen_sensor.rs          v0.9 XEN sensor/HAL adapter: capability probe/report, hal|synthetic_test|imported providers feeding SensorRecord + HealthSample with provenance enforced in code (HAL refused when the capability is absent)
 crates/fitness-server    Axum + SQLite single binary
+  xen_mcp.rs             v0.9 XEN adapter REST endpoints (/api/xen/*) + agent MCP server (POST /mcp, JSON-RPC tools/list + tools/call, session-auth, profile-scoped read/write tools)
   API + embedded PWA (account gate, Summary rings, Workout builder + rest timer,
   Plan generator, Progress trends/awards). Data APIs are per-profile behind
   session-token auth; catalogue reads and stateless tools stay public.
@@ -69,7 +71,7 @@ docker build -t fitness .
 docker run -p 8080:8080 -v fitness-data:/data fitness
 ```
 
-Environment: `FITNESS_PORT` (default `8080`), `FITNESS_DB` (default `fitness.db`), `FITNESS_MEDIA_BASE_URL` (optional base URL serving an openGym checkout's `catalogue/media/` tree, so imported exercises animate by reference), `FITNESS_COOKIE_SECURE=1` (mark the session cookie `Secure` behind TLS), `FITNESS_WEBAUTHN_RP_ID` (reported by `/api/auth/passkey/status` once platform passkey verification is wired).
+Environment: `FITNESS_PORT` (default `8080`), `FITNESS_DB` (default `fitness.db`), `FITNESS_MEDIA_BASE_URL` (optional base URL serving an openGym checkout's `catalogue/media/` tree, so imported exercises animate by reference), `FITNESS_COOKIE_SECURE=1` (mark the session cookie `Secure` behind TLS), `FITNESS_WEBAUTHN_RP_ID` (reported by `/api/auth/passkey/status` once platform passkey verification is wired), and the XEN HAL probe flags `FITNESS_XEN=1`, `FITNESS_XEN_PLATFORM`, `FITNESS_XEN_DEVICE_MODEL`, `FITNESS_XEN_PPG|ECG|SPO2|RESPIRATORY|CAMERA|AUDIOMETER|CLINICAL|BLE_HR|ACCELEROMETER=1` (or `/dev/xen/<sensor>` device-node presence). With no flags/nodes set, every capability honestly reports unavailable and HAL collection is refused; `synthetic_test` still works for contract testing.
 
 ## Import your openGym catalogue (optional)
 
@@ -128,9 +130,53 @@ PY
 - `POST|GET /api/health/assessments`, `DELETE /api/health/assessments/{id}` — GAD-7/PHQ-9 screening records (server recomputes total/band; screening-not-diagnosis wording)
 - `POST|GET /api/health/medications`, `POST|GET /api/health/medication-doses`, `GET /api/health/medications/adherence?days=`, `DELETE .../{id}` — medication list with daily-dose schedules, taken/missed dose events, adherence %
 - `POST|GET /api/health/labs`, `DELETE /api/health/labs/{id}` — manual lab results with reference-range flags against the range supplied with each result
-- `POST|GET /api/health/sensor-records`, `DELETE /api/health/sensor-records/{id}` — sensor-ready contracts for `ecg_waveform`, `audiogram`, `clinical_record`, `continuous_spo2`, `continuous_respiratory_rate`, `ppg_derived`, `camera_movement_test`, `live_hr_stream`: payloads stored verbatim with required provenance (`measured_device|imported_record|manual_entry|synthetic_test_payload`); synthetic payloads can be tested end-to-end today and are never presented as measured readings, so native shells plug straight in later
+- `POST|GET /api/health/sensor-records`, `DELETE /api/health/sensor-records/{id}` — sensor-ready contracts for `ecg_waveform`, `audiogram`, `clinical_record`, `continuous_spo2`, `continuous_respiratory_rate`, `ppg_derived`, `camera_movement_test`, `live_hr_stream`: payloads stored verbatim with required provenance (`measured_device|imported_record|manual_entry|synthetic_test_payload`); synthetic payloads can be tested end-to-end today and are never presented as measured readings, so the XEN HAL device layer plugs straight in
 - `POST|GET /api/health/goals`, `DELETE /api/health/goals/{id}` — per-kind goals with personal alert thresholds over the fixed reference ranges
+- `GET /api/xen/capabilities` — XEN HAL capability report for this device (auth): per-capability availability/provider, record kinds + health kinds fed, device paths, and whether live capture is possible at all. On the Linux test server everything reports unavailable until a XEN HAL backs it
+- `POST /api/xen/sensor-records/collect` — collect one sensor record through the XEN adapter (`fitness-core::xen_sensor`): `{capability|record_kind, provider: hal|synthetic_test|imported, start_at, end_at, payload, ...}`; `hal` is refused (400) unless the capability probed available, `synthetic_test` is labelled `synthetic_test_payload`, `imported` keeps its source
+- `POST /api/xen/health-samples/collect` — same adapter for one typed sample (`{kind, provider, start_at, value, ...}`), validated by the health engine (ranges/units) before deduped insert
+- `POST /mcp` — agent MCP server (JSON-RPC 2.0 over HTTP, same session Bearer/cookie auth as REST, every tool profile-scoped): `initialize`, `ping`, `tools/list`, `tools/call`. Tools are split read (`readOnlyHint: true`) vs write, with destructive deletes annotated. The catalogue covers exercise search/routines/plan generation, guided sessions (start/complete), sessions + body weight + activity, all health domains (samples, sleep, workouts, characteristics, summary/stats/insights), assessments, medications/adherence/doses, labs, sensor records, per-kind goals, the XEN adapter collectors, and full export/import — the on-device XEN agent can run the engine end to end. `GET /mcp` returns server info
 - New kinds (83 total): `stress_score`, `state_of_mind_valence`, `basal_body_temperature_c`, expanded cycle codes (cervical mucus, sexual activity, contraception, pregnancy/progesterone tests, lactation, perimenopause, menopause); sleep sessions gain `is_nap` (naps excluded from nightly scores); all new domains fold into `/api/health/export`, `/api/export`, `/api/import/full`, `/api/health/import/json` and claim-legacy
+
+## XEN sensors & agent MCP (v0.9)
+
+fitness-engine targets XEN OS only, so v0.9 replaces the old "native shells"
+plan with the two XEN-native surfaces:
+
+**Sensor/HAL adapter (`fitness-core/src/xen_sensor.rs`)** — the contract
+between XEN device buses and the engine's two ingest shapes
+(`SensorRecord` payloads and typed `HealthSample`s):
+
+- `XenHalProbe` → `capability_report`: PPG heart-rate/HRV, ECG, continuous
+  SpO2, respiratory rate, camera movement, audiometer, clinical records,
+  BLE HR, accelerometer activity and wrist temperature, each with its
+  record kind, health kinds, XEN device path and honest availability.
+- Providers are explicit: `hal` (real buses; produces `measured_device`
+  provenance **only** when the capability probed available — otherwise
+  collection is refused, never relabelled), `synthetic_test` (contract
+  testing on sensor-less machines; always `synthetic_test_payload`, still
+  range-validated, still barred from diagnosis classifications), and
+  `imported` (file/other-system records with their source kept).
+- Server probe: `FITNESS_XEN_*` env flags or `/dev/xen/*` device-node
+  presence. On Linux with neither set, every capability reports
+  unavailable and live capture is never claimed. A real XEN HAL build
+  fills the same probe from the actual buses and feeds the `hal` provider —
+  sensor tuning then happens at the driver layer, below this contract.
+
+**Agent MCP (`crates/fitness-server/src/xen_mcp.rs`, `POST /mcp`)** — the
+on-device XEN agent drives the engine end to end over JSON-RPC 2.0
+(`initialize` / `ping` / `tools/list` / `tools/call`), authenticated with
+the same session tokens as REST and scoped to the caller's profile on
+every tool. 67 tools, cleanly split: read tools (catalogue, routines,
+plans, sessions, guided snapshots, body weight, progress/rings, health
+types/samples/sleep/workouts/characteristics, summary/stats/insights,
+assessments, medications/adherence/doses, labs, sensor records, goals,
+XEN capabilities, full export, lifter calculators) never mutate stored
+data; write tools (session save/update/patch/delete, guided complete,
+body-weight/activity saves, every health-domain create/delete, XEN
+collectors, full + health import) go through the exact same handlers,
+validation, dedup and profile isolation as the REST API. Synthetic vs
+measured data stays visible through the provenance fields.
 
 ## Test
 
@@ -148,24 +194,23 @@ stats and goal pacing, starter routines backed by the seed catalogue, sync
 field-level merge/conflicts/tombstones and pairing codes, Strong/Hevy CSV import,
 and accounts: PBKDF2 test vectors, register/login + duplicate/weak/unknown-email
 rules, hashed expiring session tokens, the per-profile isolation guard, and the
-passkey-ready credential store (binding, ownership, sign-count rollback), Strong/Hevy CSV import, and the health engine: kind-catalogue mappings for Apple/Health Connect/Huawei, unit conversions (distance/mass/glucose/temperature/SpO2/blood-pressure/energy), range validation, summaries and daily series, 90-vs-365-day trends, sleep totals/efficiency, reference-range flags, characteristics validation, the v0.8 insights suite (sleep score/consistency/debt, baselines, readiness, training load, BP protocol discard-day-1, glucose TIR, mobility alerts, sleep vitals, correlations, longevity + age-gap guards, race/hearing/body-comp, cycle deviation + retrospective ovulation + post-menopause bleeding notice, GAD-7/PHQ-9 validation/bands, medication adherence, lab reference flags, sensor-record contract incl. provenance and synthetic labelling, per-kind goals, new-kind mappings/conversions), and an Apple export.xml fixture (steps, heart rate, SpO2 fraction, blood-pressure correlation pairing, sleep-stage grouping, workout statistics, activity summaries, unknown-type counting, deterministic dedup ids).
+passkey-ready credential store (binding, ownership, sign-count rollback), Strong/Hevy CSV import, and the health engine: kind-catalogue mappings for Apple/Health Connect/Huawei, unit conversions (distance/mass/glucose/temperature/SpO2/blood-pressure/energy), range validation, summaries and daily series, 90-vs-365-day trends, sleep totals/efficiency, reference-range flags, characteristics validation, the v0.8 insights suite (sleep score/consistency/debt, baselines, readiness, training load, BP protocol discard-day-1, glucose TIR, mobility alerts, sleep vitals, correlations, longevity + age-gap guards, race/hearing/body-comp, cycle deviation + retrospective ovulation + post-menopause bleeding notice, GAD-7/PHQ-9 validation/bands, medication adherence, lab reference flags, sensor-record contract incl. provenance and synthetic labelling, per-kind goals, new-kind mappings/conversions), and an Apple export.xml fixture (steps, heart rate, SpO2 fraction, blood-pressure correlation pairing, sleep-stage grouping, workout statistics, activity summaries, unknown-type counting, deterministic dedup ids, and the v0.9 XEN adapter: empty-probe honesty (nothing live, synthetic always available), probe flipping PPG/BLE capabilities + the live flag, synthetic records/samples labelled synthetic (and still range-validated), HAL refused when a capability is absent and accepted as `measured_device`/`xen-hal:<capability>` when present, synthetic diagnosis-classification rejection through the adapter, imported provenance preservation, and kind↔capability matching).
 
 ## Roadmap (honest remaining work)
 
-1. **Native shells** — UniFFI bindings over `fitness-core` (the same shape Syntax
-   uses) for SwiftUI iOS/watchOS and Jetpack Compose Android. The server-side
-   health engine is ready for them: canonical sample/sleep/workout JSON +
-   `kind_from_external` mappings for HealthKit, Health Connect and Huawei
-   Health Service Kit, with unit conversion the shells can reuse. Remaining
-   shell work: live read/write against the platform health stores (HealthKit
-   via the Rust `objc2-health-kit` bindings on iOS, Health Connect on Android,
-   Health Service Kit on OpenHarmony), interval-overlap dedup between devices
-   (the server currently dedups exact ids/external ids, not overlapping
-   intervals from different sources), characteristics parsing from Apple
-   exports. ECG/audiogram/clinical/continuous/PPG/camera/live-HR records are
-   now sensor-ready end to end (`/api/health/sensor-records`, provenance-
-   labelled, synthetic payloads testable today) — the native shells only
-   have to feed them. Nothing in the server claims live sensor capture yet.
+1. **XEN HAL device layer** — fitness-engine is XEN-only (no iOS/Android
+   shells). The v0.9 adapter contracts are the integration point: on real
+   XEN hardware the driver layer fills `XenHalProbe` from the actual buses
+   (PPG/ECG/SpO2/respiratory/camera/audio/BLE/accelerometer) and feeds the
+   `hal` provider, so readings land as `measured_device` through the same
+   validation/dedup/insights path the synthetic provider already exercises.
+   Remaining device work: real bus drivers + per-device sensor tuning,
+   interval-overlap dedup between devices (the server currently dedups
+   exact ids/external ids, not overlapping intervals from different
+   sources), characteristics parsing from Apple exports, passkey
+   verification in the XEN system credential service, and XEN
+   widgets/notifications/live-HR surfaces for wearables. Nothing claims
+   live capture until a HAL actually backs a capability.
 2. **Animated media** — the catalogue importer accepts media references; wiring the
    existing openGym WebP/MP4 library (from your clone) by reference is a hosting
    decision, not bundled here.
@@ -176,17 +221,18 @@ passkey-ready credential store (binding, ownership, sign-count rollback), Strong
    and stored sync docs behind protected APIs (catalogue/tool reads stay public).
    Pre-account databases migrate in place: old rows sit under the `local`
    profile until a signed-in user claims them. Still to build: WebAuthn passkey
-   assertion verification in the native shells (the credential store is ready;
+   assertion verification in the XEN system credential service (the credential store is ready;
    nothing here fakes it), email verification/password reset, login rate
    limiting, and device-pairing transport beyond the pairing codes.
-4. **Live Activities / watch app** on the native shells; live route/GPS cardio
+4. **XEN wearable surfaces** — live HR/Burn-Bar-style metrics and watch/companion
+   displays fed by the same live-HR stream contract; live route/GPS cardio
    (LiftFG-style) after that.
 5. **Apple-style content/social layer** — trainer video/audio/meditation,
    programs/Collections/Stacks, music, sharing/competitions, Family-style
    multi-user: a content and product layer on top of this engine, not engine
-   work. Modules presets, AI coach, MCP server, webhooks/calendar/Strava and
-   27-language localisation (openGym's ecosystem extras) come after the
-   native shells.
+   work. Modules presets, AI coach, webhooks/calendar/Strava and
+   27-language localisation (openGym's ecosystem extras) remain later;
+   the agent MCP server landed in v0.9.
 
 ## License
 

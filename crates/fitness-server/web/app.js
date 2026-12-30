@@ -702,6 +702,7 @@ async function loadHealth() {
     try { await loadMedLists(); } catch (e) { /* optional */ }
     try { await loadLabList(); } catch (e) { /* optional */ }
     try { await loadGoalList(); } catch (e) { /* optional */ }
+    try { await loadXenStatus(); } catch (e) { /* optional */ }
   } catch (e) {
     if (todayEl) todayEl.innerHTML = "<p class='muted'>" + esc(e.message) + "</p>";
   }
@@ -731,6 +732,17 @@ async function loadHealthInsights() {
     if (r.longevity.health_age_gap != null) html += "<p class='muted small'>Health-age gap experiment: " + esc(String(r.longevity.health_age_gap)) + " y (" + esc(r.longevity.gap_label) + ")</p>";
   }
   el.innerHTML = html || "<p class='muted'>Log some readings and insights will appear here.</p>";
+}
+async function loadXenStatus() {
+  const el = $("#xenStatus"); if (!el) return;
+  const r = await api("/api/xen/capabilities");
+  const caps = r.capabilities || [];
+  const live = caps.filter((c) => c.available).map((c) => c.name);
+  let html = "<div class='health-row'><span>Platform</span><b>" + esc(r.platform || "?") + " · " + esc(r.device_model || "unknown") + "</b></div>";
+  html += "<div class='health-row'><span>Live sensor capture (HAL)</span><b>" + (r.live_capture_available ? esc(live.join(", ") || "on") : "unavailable on this device") + "</b></div>";
+  html += "<p class='muted small' style='margin-top:8px'>" + esc(r.note || "") + "</p>";
+  html += "<p class='muted small'>Agent MCP: POST /mcp — tools/list shows " + caps.length + " sensor capabilities plus the full read/write tool catalogue for catalogue, sessions, health, insights, export/import.</p>";
+  el.innerHTML = html;
 }
 async function loadAssessmentList() {
   const el = $("#assessmentList"); if (!el) return;

@@ -6,8 +6,9 @@
 //! plan generation with volume landmarks and deloads, guided-session pacing
 //! with auto-fill, PR / 1RM / plate / warm-up / rest-timer performance tools,
 //! Apple-Fitness-style activity rings, trends, streaks and awards, and
-//! Strong/Hevy + openGym-catalogue importers, password/session accounts with a passkey-ready credential store (auth.rs). The JSON shape is the
-//! cross-language contract for future UniFFI native shells (iOS/Android/watch).
+//! Strong/Hevy + openGym-catalogue importers, password/session accounts with a passkey-ready credential store (auth.rs), the unified health
+//! engine with insights (health.rs/insights.rs), and the XEN-native sensor/HAL adapter layer (xen_sensor.rs) that feeds sensor records and
+//! health samples from XEN device buses. fitness-engine targets XEN OS only; there are no iOS/Android shells.
 
 pub mod auth;
 pub mod catalog;
@@ -21,6 +22,7 @@ pub mod progress;
 pub mod rings;
 pub mod routines;
 pub mod sync;
+pub mod xen_sensor;
 
 pub use auth::{
     authenticate_account, authorize_profile, constant_time_eq, dummy_password_hash, hash_password,
@@ -81,4 +83,9 @@ pub use insights::{
     MedicationDose, MentalAssessment, MobilityTrend, OvulationEstimate, RacePrediction,
     RacePredictor, Readiness, ReadinessContributor, SensorRecord, SleepConsistency, SleepScore,
     SleepVitals, TrainingLoad, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS,
+};
+
+pub use xen_sensor::{
+    capability_report, make_health_sample, make_sensor_record, SensorCapability, XenCapabilityReport,
+    XenHalProbe, XenProvider, XenSampleRequest, XenSensorRequest, XEN_PROVIDERS,
 };

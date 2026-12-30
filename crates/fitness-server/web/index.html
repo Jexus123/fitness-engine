@@ -462,7 +462,7 @@
 
     <div class="card">
       <h2>Sensor records (device import)</h2>
-      <p class="muted small">For ECG waveforms, audiograms, clinical records, continuous oxygen/respiratory/PPG data, camera movement tests and live heart-rate streams coming from devices or native shells. Payloads are stored verbatim with their provenance. Synthetic payloads stay labelled synthetic — they are test data, never presented as measurements.</p>
+      <p class="muted small">For ECG waveforms, audiograms, clinical records, continuous oxygen/respiratory/PPG data, camera movement tests and live heart-rate streams coming from the XEN device layer. Payloads are stored verbatim with their provenance. Synthetic payloads stay labelled synthetic — they are test data, never presented as measurements.</p>
       <form id="sensorRecordForm" class="grid-form">
         <label>Record kind
           <select name="record_kind">
@@ -499,6 +499,12 @@
       <label style="margin-top:12px">Or paste XML<textarea id="appleXmlText" rows="6" placeholder="&lt;HealthData&gt;..."></textarea></label>
       <button id="appleXmlImport" class="primary" type="button" style="margin-top:12px">Import</button>
       <p id="appleXmlResult" class="result-line"></p>
+    </div>
+
+    <div class="card">
+      <h2>XEN sensors &amp; on-device agent (MCP)</h2>
+      <p class="muted small">fitness-engine runs on XEN OS. This panel shows what the XEN HAL probe reports on this device. The on-device agent drives the whole engine over MCP at <b>POST /mcp</b> (JSON-RPC tools/list + tools/call, same sign-in, profile-scoped): catalogue, routines, plans, guided sessions, health data, insights, medications, labs, goals, sensor records and export/import. Live sensor capture only counts as measured when the matching XEN capability probed available; test payloads stay labelled synthetic.</p>
+      <div id="xenStatus"><p class="muted">Loading XEN capability report...</p></div>
     </div>
 
     <div class="card">
