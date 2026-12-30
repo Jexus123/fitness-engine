@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Fitness</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo"></span> Fitness</div>
+  <nav class="tabs" id="topTabs">
+    <button data-tab="summary" class="active">Summary</button>
+    <button data-tab="workout">Workout</button>
+    <button data-tab="plan">Plan</button>
+    <button data-tab="progress">Progress</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-summary" class="tab-page">
+    <h1>Today</h1>
+    <p class="date-line" id="todayLine"></p>
+    <div class="card rings-card">
+      <svg class="rings" viewBox="0 0 220 220" width="220" height="220" aria-label="Activity rings">
+        <circle class="ring-bg" cx="110" cy="110" r="96"></circle>
+        <circle class="ring-bg" cx="110" cy="110" r="78"></circle>
+        <circle class="ring-bg" cx="110" cy="110" r="60"></circle>
+        <circle id="ringMove" class="ring move" cx="110" cy="110" r="96"></circle>
+        <circle id="ringExercise" class="ring exercise" cx="110" cy="110" r="78"></circle>
+        <circle id="ringStand" class="ring stand" cx="110" cy="110" r="60"></circle>
+      </svg>
+      <div class="ring-legend">
+        <div><span class="dot move-dot"></span> Move <b id="legendMove">0/600 CAL</b></div>
+        <div><span class="dot exercise-dot"></span> Exercise <b id="legendExercise">0/30 MIN</b></div>
+        <div><span class="dot stand-dot"></span> Stand <b id="legendStand">0/12 HR</b></div>
+        <p class="muted" id="streakLine"></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Log activity</h2>
+      <form id="activityForm" class="grid-form">
+        <label>Move kcal<input name="move_kcal" type="number" step="1" min="0" required></label>
+        <label>Exercise min<input name="exercise_min" type="number" step="1" min="0" required></label>
+        <label>Stand hours<input name="stand_hours" type="number" step="0.5" min="0" max="24" required></label>
+        <label>Steps<input name="steps" type="number" step="1" min="0" required></label>
+        <button class="primary" type="submit">Save day</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Tools</h2>
+      <div class="tool-row">
+        <form id="plateForm" class="tool-form">
+          <h3>Plate calculator</h3>
+          <label>Target kg<input name="target_kg" type="number" step="0.5" required value="100"></label>
+          <label>Bar kg<input name="bar_kg" type="number" step="0.5" required value="20"></label>
+          <button type="submit">Calculate</button>
+          <pre id="plateOut"></pre>
+        </form>
+        <form id="oneRmForm" class="tool-form">
+          <h3>Estimated 1RM</h3>
+          <label>Weight kg<input name="weight_kg" type="number" step="0.5" required value="80"></label>
+          <label>Reps<input name="reps" type="number" step="1" min="1" required value="8"></label>
+          <button type="submit">Estimate</button>
+          <pre id="oneRmOut"></pre>
+        </form>
+        <form id="warmupForm" class="tool-form">
+          <h3>Warm-up sets</h3>
+          <label>Working kg<input name="weight_kg" type="number" step="0.5" required value="100"></label>
+          <button type="submit">Build</button>
+          <pre id="warmupOut"></pre>
+        </form>
+      </div>
+    </div>
+    <p class="muted small" id="healthLine"></p>
+  </section>
+
+  <section id="tab-workout" class="tab-page hidden">
+    <h1>Workout</h1>
+    <div class="card">
+      <h2>Exercise library</h2>
+      <div class="search-row">
+        <input id="exerciseSearch" type="search" placeholder="Search exercises">
+        <select id="muscleFilter"><option value="">All muscles</option></select>
+      </div>
+      <div id="exerciseList" class="exercise-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>Session builder</h2>
+      <div class="search-row">
+        <input id="sessionTitle" type="text" placeholder="Session title (e.g. Upper hypertrophy)">
+      </div>
+      <div id="builderList"><p class="muted">Add exercises from the library above.</p></div>
+      <div class="rest-row">
+        <span>Rest timer</span>
+        <select id="restSeconds">
+          <option value="60">60s</option>
+          <option value="90" selected>90s</option>
+          <option value="120">2 min</option>
+          <option value="180">3 min</option>
+        </select>
+        <button id="restStart" type="button">Start</button>
+        <button id="restPlus" type="button">+30s</button>
+        <button id="restSkip" type="button">Skip</button>
+        <b id="restDisplay">1:30</b>
+      </div>
+      <button id="finishSession" class="primary" type="button">Finish and save session</button>
+      <p id="saveResult" class="result-line"></p>
+    </div>
+  </section>
+
+  <section id="tab-plan" class="tab-page hidden">
+    <h1>Plan</h1>
+    <div class="card">
+      <h2>Build my week</h2>
+      <form id="planForm" class="grid-form">
+        <label>Goal
+          <select name="goal">
+            <option value="hypertrophy">Build muscle</option>
+            <option value="strength">Get stronger</option>
+            <option value="fat_loss">Lose fat</option>
+            <option value="general">General fitness</option>
+          </select>
+        </label>
+        <label>Days per week
+          <select name="days_per_week">
+            <option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option>
+          </select>
+        </label>
+        <label>Minutes per session<input name="session_minutes" type="number" value="60" min="20" max="180"></label>
+        <label>Experience
+          <select name="experience">
+            <option value="beginner">Beginner</option>
+            <option value="intermediate" selected>Intermediate</option>
+            <option value="advanced">Advanced</option>
+          </select>
+        </label>
+        <fieldset class="equip-set">
+          <legend>Equipment I have</legend>
+          <label><input type="checkbox" name="equipment" value="barbell" checked> Barbell</label>
+          <label><input type="checkbox" name="equipment" value="dumbbell" checked> Dumbbell</label>
+          <label><input type="checkbox" name="equipment" value="machine" checked> Machine</label>
+          <label><input type="checkbox" name="equipment" value="cable" checked> Cable</label>
+          <label><input type="checkbox" name="equipment" value="kettlebell"> Kettlebell</label>
+          <label><input type="checkbox" name="equipment" value="band"> Band</label>
+          <label><input type="checkbox" name="equipment" value="body weight" checked> Body weight</label>
+        </fieldset>
+        <button class="primary" type="submit">Generate plan</button>
+      </form>
+      <div id="planOut"><p class="muted">Your split, weekly muscle volume and progression rule will appear here.</p></div>
+    </div>
+  </section>
+
+  <section id="tab-progress" class="tab-page hidden">
+    <h1>Progress</h1>
+    <div class="card">
+      <h2>Trends <span class="muted small">last 12 weeks vs previous 12</span></h2>
+      <div id="trendList"><p class="muted">Loading trends...</p></div>
+    </div>
+    <div class="card">
+      <h2>Awards</h2>
+      <div id="awardList" class="award-list"><p class="muted">No awards yet. Close your rings and log workouts to earn them.</p></div>
+    </div>
+    <div class="card">
+      <h2>Recent sessions</h2>
+      <div id="sessionList"><p class="muted">Loading sessions...</p></div>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom-nav" id="bottomTabs">
+  <button data-tab="summary" class="active">Summary</button>
+  <button data-tab="workout">Workout</button>
+  <button data-tab="plan">Plan</button>
+  <button data-tab="progress">Progress</button>
+</nav>
+
+<script src="/app.js"></script>
+</body>
+</html>
