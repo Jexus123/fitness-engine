@@ -1,12 +1,7 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use xh_health::health::{HealthKind, HealthSample, HealthWorkout, SleepSession};
+use xh_model::model::day_number_to_date;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Insight {
     pub kind: String,
@@ -45,14 +40,13 @@ pub fn rule_insights(
             .iter()
             .filter_map(|(d, v)| daynum(d).map(|n| (n, *v)))
             .collect();
-        days.sort_by(|a, b| a.0.cmp(&b.0));
+        days.sort_by_key(|a| a.0);
         if days.len() >= 17 {
             let latest3: Vec<f64> = days.iter().rev().take(3).map(|x| x.1).collect();
+            let last_day = days.last().map(|x| x.0).unwrap_or(0);
             let base_vals: Vec<f64> = days
                 .iter()
-                .filter(|(n, _)| {
-                    *n <= days.last().unwrap().0 - 3 && *n > days.last().unwrap().0 - 31
-                })
+                .filter(|(n, _)| *n <= last_day - 3 && *n > last_day - 31)
                 .map(|x| x.1)
                 .collect();
             if let Some(bm) = median(&base_vals) {
@@ -182,4 +176,3 @@ pub fn rule_insights(
 }
 
 // ---------------- aggregate report ----------------
-

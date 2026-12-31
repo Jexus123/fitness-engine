@@ -1,13 +1,10 @@
-use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use super::longevity::age_at;
+use super::*;
+use serde::Serialize;
+use xh_health::health::{
+    validate_sample, HealthCharacteristics, HealthSample, HealthWorkout, SleepSession,
+};
+use xh_model::model::day_number_to_date;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InsightsReport {
     pub date: String,
@@ -56,7 +53,7 @@ pub fn build_insights(
         .map(|s| s.to_string())
         .unwrap_or_else(|| day_number_to_date(as_of_day));
     let scores = sleep_scores(sleeps);
-    let latest_score = scores.iter().filter(|s| !s.is_nap).last().cloned();
+    let latest_score = scores.iter().rfind(|s| !s.is_nap).cloned();
     let last30: Vec<SleepScore> = scores
         .iter()
         .rev()
@@ -104,4 +101,3 @@ pub fn build_insights(
 pub fn validate_health_sample(s: HealthSample) -> Result<HealthSample, String> {
     validate_sample(s)
 }
-

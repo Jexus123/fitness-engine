@@ -1,12 +1,6 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use xh_health::health::{timestamp_date, HealthKind, HealthSample, SleepSession};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Coverage {
     pub window_days: i64,
@@ -59,4 +53,3 @@ pub fn coverage_score(
 }
 
 // ---------------- correlations ----------------
-

@@ -31,7 +31,11 @@ unit_newtype!(Meters, f64, "Distance in metres.");
 unit_newtype!(Seconds, f64, "Duration in seconds.");
 unit_newtype!(Bpm, f64, "Rate in beats per minute.");
 unit_newtype!(Watts, f64, "Power in watts.");
-unit_newtype!(Kcal, f64, "Energy in kilocalories (UX-parity exception, stored f64).");
+unit_newtype!(
+    Kcal,
+    f64,
+    "Energy in kilocalories (UX-parity exception, stored f64)."
+);
 unit_newtype!(MmolL, f64, "Glucose concentration in mmol/L.");
 unit_newtype!(Celsius, f64, "Temperature in degrees Celsius.");
 unit_newtype!(MetersPerSecond, f64, "Speed in metres per second.");

@@ -1,9 +1,6 @@
 use super::*;
-use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use serde::Serialize;
+use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct KindSummary {
     pub kind: HealthKind,
@@ -58,13 +55,11 @@ pub fn summarize_kind(samples: &[HealthSample], kind: HealthKind) -> KindSummary
     out.avg = Some(sum / vals.len() as f64);
     out.min = vals.iter().cloned().reduce(f64::min);
     out.max = vals.iter().cloned().reduce(f64::max);
-    let latest = mine
-        .iter()
-        .max_by(|a, b| a.start_at.cmp(&b.start_at))
-        .unwrap();
-    out.latest_value = Some(latest.value);
-    out.latest_value2 = latest.value2;
-    out.latest_at = Some(latest.start_at.clone());
+    if let Some(latest) = mine.iter().max_by(|a, b| a.start_at.cmp(&b.start_at)) {
+        out.latest_value = Some(latest.value);
+        out.latest_value2 = latest.value2;
+        out.latest_at = Some(latest.start_at.clone());
+    }
     out.first_at = mine
         .iter()
         .min_by(|a, b| a.start_at.cmp(&b.start_at))
@@ -101,7 +96,6 @@ pub fn daily_series(samples: &[HealthSample], kind: HealthKind) -> Vec<(String, 
         })
         .collect()
 }
-
 
 #[cfg(test)]
 mod prop_tests {

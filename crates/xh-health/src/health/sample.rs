@@ -1,9 +1,6 @@
 use super::*;
 use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 /// One measured/logged health sample. `value2` carries the paired second
 /// reading for blood pressure (diastolic, mmHg) and is unused otherwise.
 /// `external_id` is the source system's dedup key when known; the server
@@ -264,4 +261,3 @@ pub fn validate_sample(mut s: HealthSample) -> Result<HealthSample, String> {
 }
 
 // ---------------- sleep ----------------
-

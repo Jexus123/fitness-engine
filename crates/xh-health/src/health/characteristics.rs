@@ -1,9 +1,5 @@
-use super::*;
-use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use xh_model::model::date_to_day_number;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct HealthCharacteristics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,4 +58,3 @@ pub fn validate_characteristics(
 }
 
 // ---------------- summaries, series, trends, flags ----------------
-

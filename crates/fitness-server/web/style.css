@@ -127,3 +127,9 @@ body.auth-locked { padding-bottom: 0; }
 .check-row { flex-direction: row; align-items: center; }
 .check-row input { width: auto; }
 #appleXmlText { width: 100%; background: var(--card2); color: var(--text); border: 1px solid #3a3a3c; border-radius: 12px; padding: 11px 12px; font-size: 13px; }
+
+/* Spacing helpers replacing former inline styles (SEC-06 strict CSP). */
+.mt10 { margin-top: 10px; }
+.mt12 { margin-top: 12px; }
+.mt14 { margin-top: 14px; }
+.ml8 { margin-left: 8px; }

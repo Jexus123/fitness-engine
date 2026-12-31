@@ -1,9 +1,6 @@
 use super::*;
 use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HealthWorkout {
     #[serde(default)]
@@ -130,4 +127,3 @@ pub fn validate_workout(mut w: HealthWorkout) -> Result<HealthWorkout, String> {
 }
 
 // ---------------- characteristics ----------------
-

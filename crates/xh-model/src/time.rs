@@ -116,18 +116,25 @@ impl Timestamp {
                 _ => Err(parse_err(i as u64, "expected digit")),
             }
         };
-        let two = |i: usize| -> Result<i64, HealthError> {
-            Ok(digit(i)? * 10 + digit(i + 1)?)
-        };
+        let two = |i: usize| -> Result<i64, HealthError> { Ok(digit(i)? * 10 + digit(i + 1)?) };
         if b.len() < 19 {
             return Err(parse_err(b.len() as u64, "timestamp too short"));
         }
         let year = (digit(0)? * 1000 + digit(1)? * 100 + digit(2)? * 10 + digit(3)?) as i32;
-        if b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') || b[13] != b':' || b[16] != b':' {
+        if b[4] != b'-'
+            || b[7] != b'-'
+            || (b[10] != b'T' && b[10] != b' ')
+            || b[13] != b':'
+            || b[16] != b':'
+        {
             return Err(parse_err(4, "expected YYYY-MM-DD HH:MM:SS layout"));
         }
         let (month, day) = (two(5)? as u8, two(8)? as u8);
-        let date = Date { y: year, m: month, d: day };
+        let date = Date {
+            y: year,
+            m: month,
+            d: day,
+        };
         if !date.is_valid() {
             return Err(parse_err(0, "invalid calendar date"));
         }
@@ -260,11 +267,7 @@ mod tests {
     #[test]
     fn civil_round_trip_and_add_days() {
         for (y, m, d) in [(1970, 1, 1), (2026, 12, 31), (2000, 2, 29), (1900, 3, 1)] {
-            let date = Date {
-                y,
-                m,
-                d,
-            };
+            let date = Date { y, m, d };
             assert!(date.is_valid());
             assert_eq!(civil_from_days(date.to_day_number()), date);
         }

@@ -1,12 +1,7 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use xh_health::health::{parse_timestamp, timestamp_date, SleepSession, SleepStageKind};
+use xh_model::model::{date_weekday, day_number_to_date};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SleepScore {
     pub date: String,
@@ -76,14 +71,15 @@ pub fn sleep_score_for(session: &SleepSession, history_incl: &[SleepSession]) ->
     let beds: Vec<f64> = nights.iter().filter_map(|s| bedtime_minutes(s)).collect();
     if beds.len() >= 3 {
         if let Some(sd) = stddev(&beds) {
-            cpts = Some(inv_ramp(sd, 30.0, 120.0) * 25.0);
+            let cval = inv_ramp(sd, 30.0, 120.0) * 25.0;
+            cpts = Some(cval);
             contributors.push(format!(
                 "bedtime consistency stddev {:.0} min over {} nights ({:.0}/25 pts)",
                 sd,
                 beds.len(),
-                cpts.unwrap()
+                cval
             ));
-            acc += cpts.unwrap();
+            acc += cval;
             total_w += 25.0;
         }
     } else {
@@ -91,13 +87,14 @@ pub fn sleep_score_for(session: &SleepSession, history_incl: &[SleepSession]) ->
     }
     let mut epts: Option<f64> = None;
     if let Some(eff) = session.efficiency() {
-        epts = Some(ramp(eff, 0.60, 0.90) * 25.0);
+        let eval = ramp(eff, 0.60, 0.90) * 25.0;
+        epts = Some(eval);
         contributors.push(format!(
             "efficiency {:.0}% asleep ({:.0}/25 pts)",
             eff * 100.0,
-            epts.unwrap()
+            eval
         ));
-        acc += epts.unwrap();
+        acc += eval;
         total_w += 25.0;
     }
     let score = round1(acc / total_w * 100.0);
@@ -245,4 +242,3 @@ pub fn sleep_consistency(sessions: &[SleepSession]) -> SleepConsistency {
 }
 
 // ---------------- personal baselines ----------------
-

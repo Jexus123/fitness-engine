@@ -1,9 +1,6 @@
 use super::*;
 use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SleepStageKind {
@@ -29,13 +26,7 @@ impl SleepStageKind {
         }
     }
     pub fn from_canonical(s: &str) -> SleepStageKind {
-        match s
-            .trim()
-            .to_lowercase()
-            .replace(' ', "_")
-            .replace('-', "_")
-            .as_str()
-        {
+        match s.trim().to_lowercase().replace([' ', '-'], "_").as_str() {
             "in_bed" | "inbed" => SleepStageKind::InBed,
             "awake" => SleepStageKind::Awake,
             "core" | "asleep_core" | "light" => SleepStageKind::Core,
@@ -182,10 +173,10 @@ pub fn validate_sleep_session(mut s: SleepSession) -> Result<SleepSession, Strin
     if !valid_timestamp(&s.start_at) || !valid_timestamp(&s.end_at) {
         return Err("sleep session start_at/end_at must be ISO 8601 date-times".to_string());
     }
-    let (a, b) = (
-        parse_timestamp(&s.start_at).unwrap(),
-        parse_timestamp(&s.end_at).unwrap(),
-    );
+    let (a, b) = match (parse_timestamp(&s.start_at), parse_timestamp(&s.end_at)) {
+        (Some(a), Some(b)) => (a, b),
+        _ => return Err("sleep session start_at/end_at must be ISO 8601 date-times".to_string()),
+    };
     if b <= a {
         return Err("sleep end_at must be after start_at".to_string());
     }
@@ -206,4 +197,3 @@ pub fn validate_sleep_session(mut s: SleepSession) -> Result<SleepSession, Strin
 }
 
 // ---------------- health workouts ----------------
-

@@ -1,6 +1,6 @@
-use xh_model::model::{Muscle, Session};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use xh_model::model::{Muscle, Session};
 
 /// Why an estimated 1RM can be missing: outside a formula's valid rep range
 /// the estimate is not meaningful, so callers show this instead of a number.
@@ -666,7 +666,7 @@ mod prop_tests {
             let bar = 20.0;
             let target = bar + 2.0 * per_side;
             let plates = plate_calculator(target, bar).expect("exactly loadable");
-            let loaded: f64 = plates.iter().map(|(p, n)| p * *n as f64).sum();
+            let loaded: f64 = plates.iter().map(|(p, n)| p * *n).sum();
             // Within the smallest plate pair (2 x 0.5 kg); in fact exact.
             prop_assert!((loaded - per_side).abs() <= 1.0 + 1e-9);
             prop_assert!((loaded - per_side).abs() < 1e-9);

@@ -1,9 +1,7 @@
 use super::*;
-use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use serde::Serialize;
+use std::collections::BTreeSet;
+use xh_model::model::date_to_day_number;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HealthTrend {
     pub kind: HealthKind,
@@ -169,7 +167,11 @@ pub(crate) fn sum_of(samples: &[HealthSample], kind: HealthKind, date: &str) -> 
         Some(vals.iter().sum())
     }
 }
-pub(crate) fn latest_of(samples: &[HealthSample], kind: HealthKind, date: Option<&str>) -> Option<f64> {
+pub(crate) fn latest_of(
+    samples: &[HealthSample],
+    kind: HealthKind,
+    date: Option<&str>,
+) -> Option<f64> {
     samples
         .iter()
         .filter(|s| {
@@ -297,4 +299,3 @@ pub fn all_days(
         .map(|d| day_summary(samples, sleeps, workouts, d))
         .collect()
 }
-

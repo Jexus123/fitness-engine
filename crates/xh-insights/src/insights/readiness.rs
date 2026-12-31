@@ -1,12 +1,6 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use xh_health::health::{HealthKind, HealthSample, HealthWorkout, SleepSession};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReadinessContributor {
     pub name: String,
@@ -61,8 +55,7 @@ pub fn readiness(
     let (hrv_kind, hrv) = hrv_daily_like_for_like(samples);
     if let Some((ld, lv)) = hrv
         .iter()
-        .filter(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
-        .last()
+        .rfind(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
     {
         if let Some(ln) = daynum(ld) {
             let vals = window_values(&hrv, ln, -28, -1);
@@ -90,8 +83,7 @@ pub fn readiness(
     let rhr = daily_map(samples, HealthKind::RestingHeartRate);
     if let Some((ld, lv)) = rhr
         .iter()
-        .filter(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
-        .last()
+        .rfind(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
     {
         if let Some(ln) = daynum(ld) {
             let vals = window_values(&rhr, ln, -28, -1);
@@ -118,7 +110,7 @@ pub fn readiness(
     // recent load balance
     let load = training_load(workouts, as_of_day);
     if let Some(ratio) = load.ratio {
-        let s = if ratio >= 0.8 && ratio <= 1.3 {
+        let s = if (0.8..=1.3).contains(&ratio) {
             90.0
         } else if ratio < 0.8 {
             70.0
@@ -141,7 +133,7 @@ pub fn readiness(
         let sc = round1(
             usable
                 .iter()
-                .map(|c| c.score.unwrap() * c.weight)
+                .map(|c| c.score.unwrap_or(0.0) * c.weight)
                 .sum::<f64>()
                 / wsum,
         );
@@ -149,8 +141,8 @@ pub fn readiness(
             .iter()
             .min_by(|a, b| {
                 a.score
-                    .unwrap()
-                    .partial_cmp(&b.score.unwrap())
+                    .unwrap_or(0.0)
+                    .partial_cmp(&b.score.unwrap_or(0.0))
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
             .map(|c| c.name.clone());
@@ -172,4 +164,3 @@ pub fn readiness(
 }
 
 // ---------------- training load ----------------
-

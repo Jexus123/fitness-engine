@@ -1,5 +1,8 @@
 use super::*;
-use xh_health::health::{SleepStage, SleepStageKind};
+use xh_health::health::{
+    validate_sample, HealthCharacteristics, HealthWorkout, SleepStage, SleepStageKind,
+};
+use xh_model::model::day_number_to_date;
 
 pub(crate) fn smp(kind: HealthKind, ts: &str, value: f64, unit: &str) -> HealthSample {
     validate_sample(HealthSample {
@@ -473,4 +476,3 @@ fn race_hearing_bodycomp() {
         .iter()
         .any(|t| t.kind == "body_mass_kg" && t.latest_7d_avg.is_some()));
 }
-

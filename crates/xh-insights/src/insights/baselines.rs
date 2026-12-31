@@ -1,12 +1,7 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
+use xh_health::health::{HealthKind, HealthSample};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Baseline {
     pub kind: String,
@@ -30,7 +25,11 @@ const BASELINE_KINDS: &[HealthKind] = &[
     HealthKind::SleepingWristTemperature,
 ];
 
-pub(crate) fn baseline_for_kind(samples: &[HealthSample], kind: HealthKind, as_of_day: i64) -> Baseline {
+pub(crate) fn baseline_for_kind(
+    samples: &[HealthSample],
+    kind: HealthKind,
+    as_of_day: i64,
+) -> Baseline {
     let info = kind.info();
     let map = daily_map(samples, kind);
     let upto: Vec<(String, f64)> = map
@@ -56,7 +55,7 @@ pub(crate) fn baseline_for_kind(samples: &[HealthSample], kind: HealthKind, as_o
                         dev_pct = Some(round1((lv - bm) / bm.abs() * 100.0));
                     }
                     let pct = dev_pct.unwrap_or(0.0);
-                    let abs = dev_abs.unwrap();
+                    let abs = dev_abs.unwrap_or(0.0);
                     flag = match kind {
                         HealthKind::HrvSdnn | HealthKind::HrvRmssd if pct <= -10.0 =>
                             Some(format!("{} is {:.1}% below your 28-day baseline ({:.1} {}) — a personal-pattern flag, not a diagnosis", info.name, pct, lv, info.unit)),
@@ -99,7 +98,9 @@ pub fn personal_baselines(samples: &[HealthSample], as_of_day: i64) -> Vec<Basel
 /// old merge let same-day RMSSD silently overwrite SDNN). SDNN is
 /// preferred when present (Apple Watch data); otherwise the RMSSD series
 /// is used on its own. Returns (kind label, daily map).
-pub(crate) fn hrv_daily_like_for_like(samples: &[HealthSample]) -> (&'static str, BTreeMap<String, f64>) {
+pub(crate) fn hrv_daily_like_for_like(
+    samples: &[HealthSample],
+) -> (&'static str, BTreeMap<String, f64>) {
     let sdnn = daily_map(samples, HealthKind::HrvSdnn);
     if !sdnn.is_empty() {
         return ("SDNN", sdnn);
@@ -112,4 +113,3 @@ pub(crate) fn hrv_daily(samples: &[HealthSample]) -> BTreeMap<String, f64> {
 }
 
 // ---------------- readiness ----------------
-

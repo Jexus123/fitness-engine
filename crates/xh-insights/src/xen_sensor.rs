@@ -26,9 +26,9 @@
 //! presence, so every capability honestly reports unavailable until a XEN
 //! HAL backs it.
 
-use xh_health::health::{validate_sample, HealthKind, HealthSample};
 use crate::insights::{validate_sensor_record, SensorRecord};
 use serde::{Deserialize, Serialize};
+use xh_health::health::{validate_sample, HealthKind, HealthSample};
 
 /// Providers the XEN adapter can collect through.
 pub const XEN_PROVIDERS: &[&str] = &["hal", "synthetic_test", "imported"];
@@ -311,11 +311,7 @@ fn find_capability<'a>(
     report: &'a XenCapabilityReport,
     capability: &str,
 ) -> Result<&'a SensorCapability, String> {
-    let want = capability
-        .trim()
-        .to_lowercase()
-        .replace('-', "_")
-        .replace(' ', "_");
+    let want = capability.trim().to_lowercase().replace(['-', ' '], "_");
     if want.is_empty() {
         return Err("capability is required (see GET /api/xen/capabilities)".to_string());
     }
@@ -472,6 +468,7 @@ pub fn make_health_sample(
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
     use serde_json::json;

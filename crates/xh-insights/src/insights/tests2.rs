@@ -1,6 +1,7 @@
+use super::load::workout_load_minutes;
 use super::tests::{bp, night, smp, workout};
 use super::*;
-use xh_health::health::{SleepStage, SleepStageKind};
+use xh_model::model::day_number_to_date;
 
 #[test]
 fn cycle_deviation_ovulation_and_menopause_notice() {
@@ -107,9 +108,7 @@ fn assessments_validate_and_band() {
     })
     .unwrap();
     assert!(risky.safety_flag);
-    assert!(
-        risky.safety_message.contains("112") && risky.safety_message.contains("0800-800-2000")
-    );
+    assert!(risky.safety_message.contains("112") && risky.safety_message.contains("0800-800-2000"));
     let calm = validate_assessment(MentalAssessment {
         kind: "phq9".into(),
         taken_at: "2026-12-30T08:00:00Z".into(),

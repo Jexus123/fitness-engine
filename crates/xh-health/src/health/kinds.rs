@@ -1,9 +1,4 @@
-use super::*;
-use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Aggregation {
@@ -128,6 +123,7 @@ pub struct KindInfo {
     pub max: f64,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ki(
     kind: HealthKind,
     name: &str,
@@ -252,11 +248,20 @@ impl HealthKind {
         super::kinds_info::info_first(self)
             .or_else(|| super::kinds_info2::info_second(self))
             .unwrap_or_else(|| {
-                ki(*self, self.as_str(), "", Aggregation::Latest, None, None, None, 0.0, 0.0)
+                ki(
+                    *self,
+                    self.as_str(),
+                    "",
+                    Aggregation::Latest,
+                    None,
+                    None,
+                    None,
+                    0.0,
+                    0.0,
+                )
             })
     }
 }
-
 
 pub fn all_kinds() -> Vec<HealthKind> {
     use HealthKind::*;
@@ -401,4 +406,3 @@ impl<'de> Deserialize<'de> for HealthKind {
 }
 
 // ---------------- records ----------------
-

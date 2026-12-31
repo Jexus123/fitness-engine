@@ -1,10 +1,9 @@
-use super::*;
-use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use super::time::valid_timestamp;
+use super::*;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use xh_model::model::date_to_day_number;
+use xh_strength::rings::DayActivity;
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct AppleHealthImport {
     pub samples: Vec<HealthSample>,
@@ -541,7 +540,10 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
         if group.is_empty() {
             return;
         }
-        let start_at = group.first().unwrap().start_at.clone();
+        let start_at = group
+            .first()
+            .map(|g| g.start_at.clone())
+            .unwrap_or_default();
         let end_at = group
             .iter()
             .map(|s| s.end_at.clone())

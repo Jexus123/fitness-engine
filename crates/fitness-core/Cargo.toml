@@ -1,13 +1,13 @@
 [package]
 name = "fitness-core"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-xh-cardio = { path = "../xh-cardio" }
-xh-health = { path = "../xh-health" }
-xh-insights = { path = "../xh-insights" }
-xh-model = { path = "../xh-model" }
-xh-strength = { path = "../xh-strength" }
-xh-sync = { path = "../xh-sync" }
+xh-cardio = { path = "../xh-cardio", version = "0.11.0" }
+xh-health = { path = "../xh-health", version = "0.11.0" }
+xh-insights = { path = "../xh-insights", version = "0.11.0" }
+xh-model = { path = "../xh-model", version = "0.11.0" }
+xh-strength = { path = "../xh-strength", version = "0.11.0" }
+xh-sync = { path = "../xh-sync", version = "0.11.0" }

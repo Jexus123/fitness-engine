@@ -20,14 +20,12 @@ mod tests;
 
 pub use apple_xml::{apple_date_to_iso, parse_apple_health_xml, AppleHealthImport};
 pub use characteristics::{validate_characteristics, HealthCharacteristics};
-pub(crate) use time::valid_timestamp;
 pub use flags::{range_flags, HealthFlag};
 pub use kinds::{all_kinds, kind_from_external, Aggregation, HealthKind, KindInfo};
 pub use sample::{validate_sample, HealthSample};
 pub use sleep::{validate_sleep_session, SleepSession, SleepStage, SleepStageKind};
 pub use summary::{daily_series, summarize_kind, KindSummary};
+pub(crate) use time::valid_timestamp;
 pub use time::{add_days, parse_timestamp, timestamp_date};
 pub use trends::{all_days, day_summary, trend_for_kind, DayHealthSummary, HealthTrend};
-pub use workout::{
-    canonical_activity_type, validate_workout, HealthWorkout,
-};
+pub use workout::{canonical_activity_type, validate_workout, HealthWorkout};

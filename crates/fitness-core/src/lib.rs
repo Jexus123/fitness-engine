@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::unwrap_used, clippy::expect_used)]
 //! fitness-core: a pure-rust fitness engine.
 //!
 //! One engine, no I/O, no UI: exercise catalogue, workout tree model
@@ -64,11 +65,11 @@ pub use auth::{
     argon2_params_for_env, authenticate_account, authorize_profile, constant_time_eq,
     dummy_argon2_hash, dummy_password_hash, hash_password, hash_password_argon2,
     hash_session_token, hex_decode, hex_encode, iterations_in_hash, new_profile_id,
-    normalize_email, password_hash_needs_upgrade, pbkdf2_sha256, register_account,
-    session_expiry, session_is_valid, session_token_from_entropy, sha256_hex, validate_password,
-    verify_password, verify_password_any, verify_password_argon2, Argon2Params, AuthError,
-    Credential, CredentialStore, UserAccount, DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID,
-    PASSWORD_MIN_LEN, SESSION_TTL_SECS,
+    normalize_email, password_hash_needs_upgrade, pbkdf2_sha256, register_account, session_expiry,
+    session_is_valid, session_token_from_entropy, sha256_hex, validate_password, verify_password,
+    verify_password_any, verify_password_argon2, Argon2Params, AuthError, Credential,
+    CredentialStore, UserAccount, ARGON2_TEST_PARAMS, DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID,
+    PASSWORD_MIN_LEN, SESSION_ABSOLUTE_TTL_SECS, SESSION_IDLE_TTL_SECS, SESSION_TTL_SECS,
 };
 pub use catalog::{
     apply_media_base, apply_media_base_to_exercise, exercise_media_urls, import_opengym_json,

@@ -1,0 +1,43 @@
+# cargo-deny configuration (G-03, v0.11), cargo-deny 0.22 schema.
+# Licences: the allow-list below is exhaustive in effect — anything
+# not listed (including GPL/AGPL/LGPL/SSPL/BUSL) fails the check.
+# MPL-2.0 is allowed for file-level-only use (webauthn-rs is
+# reference-only per SEC-05 and is NOT depended on).
+# Bans: no wildcard versions; duplicate versions are reported.
+# Advisories: vulnerability and yanked findings are errors by
+# default in current cargo-deny. Sources: crates.io only.
+
+[licenses]
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "Unlicense",
+    "MPL-2.0",
+]
+
+# No [[licenses.clarify]] entries: every resolved crates.io package
+# currently carries a licence expression satisfiable from the
+# allow-list above (rusqlite's bundled SQLite is public-domain C
+# amalgamation shipped inside the rusqlite crate, whose own
+# licence is MIT OR Apache-2.0).
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[advisories]
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

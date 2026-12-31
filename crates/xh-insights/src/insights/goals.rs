@@ -1,12 +1,6 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use xh_health::health::{HealthKind, HealthSample};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HealthGoal {
     #[serde(default)]
@@ -120,4 +114,3 @@ pub fn evaluate_goals(goals: &[HealthGoal], samples: &[HealthSample]) -> Vec<Goa
 }
 
 // ---------------- sensor-ready records ----------------
-

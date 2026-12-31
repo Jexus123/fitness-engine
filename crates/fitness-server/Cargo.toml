@@ -1,14 +1,21 @@
 [package]
 name = "fitness-server"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-fitness-core = { path = "../fitness-core" }
+fitness-core = { path = "../fitness-core", version = "0.11.0" }
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 rand = "0.8"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }

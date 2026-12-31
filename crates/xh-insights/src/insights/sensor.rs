@@ -1,12 +1,6 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use xh_health::health::parse_timestamp;
 /// Record kinds the native shells will one day feed from real sensors.
 /// Stored verbatim with provenance; nothing here claims live capture.
 pub const SENSOR_RECORD_KINDS: &[&str] = &[
@@ -75,12 +69,7 @@ impl SensorRecord {
 }
 
 pub fn validate_sensor_record(mut r: SensorRecord) -> Result<SensorRecord, String> {
-    r.record_kind = r
-        .record_kind
-        .trim()
-        .to_lowercase()
-        .replace('-', "_")
-        .replace(' ', "_");
+    r.record_kind = r.record_kind.trim().to_lowercase().replace(['-', ' '], "_");
     if !SENSOR_RECORD_KINDS.contains(&r.record_kind.as_str()) {
         return Err(format!(
             "record_kind must be one of {}",
@@ -128,4 +117,3 @@ pub fn validate_sensor_record(mut r: SensorRecord) -> Result<SensorRecord, Strin
 }
 
 // ---------------- longevity roll-up (own formula, cautious age-gap) ----------------
-

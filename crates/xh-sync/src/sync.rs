@@ -34,10 +34,10 @@ pub struct SyncConflict {
 
 /// Three-way field-level merge of JSON payloads.
 /// - a key changed only locally takes the local value,
-/// - changed only remotely takes the remote value,
-/// - changed identically on both sides is kept,
-/// - changed differently on both sides is a conflict at that path.
-/// Objects merge recursively; deleted keys merge as deletions.
+///   changed only remotely takes the remote value,
+///   changed identically on both sides is kept,
+///   changed differently on both sides is a conflict at that path.
+///   Objects merge recursively; deleted keys merge as deletions.
 pub fn merge_json(base: &Value, local: &Value, remote: &Value) -> Result<Value, Vec<String>> {
     fn merge_at(
         base: &Value,
@@ -112,6 +112,7 @@ pub fn merge_json(base: &Value, local: &Value, remote: &Value) -> Result<Value, 
 /// revision wins (tombstones included); equal revisions with different
 /// content are a conflict (the caller must supply a base via
 /// `merge_field_level` or bump a revision).
+#[allow(clippy::result_large_err)]
 pub fn merge_docs(local: SyncDoc, remote: SyncDoc) -> Result<SyncDoc, SyncConflict> {
     if local.id != remote.id || local.profile_id != remote.profile_id {
         return Err(SyncConflict {
@@ -140,6 +141,7 @@ pub fn merge_docs(local: SyncDoc, remote: SyncDoc) -> Result<SyncDoc, SyncConfli
 /// Field-level merge of two revisions against their common base.
 /// The result carries the higher revision (bump it before storing if you
 /// want the merged document to win over both parents on the next sync).
+#[allow(clippy::result_large_err)]
 pub fn merge_field_level(
     base: &SyncDoc,
     local: SyncDoc,

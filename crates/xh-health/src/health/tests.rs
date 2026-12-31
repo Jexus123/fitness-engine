@@ -66,8 +66,7 @@ fn unit_conversions() {
     assert!((w.value - 69.853).abs() < 0.01, "{}", w.value);
     let g = validate_sample(smp(BloodGlucose, "2026-12-30T08:00:00Z", 90.0, "mg/dL")).unwrap();
     assert!((g.value - 5.0).abs() < 0.01, "{}", g.value);
-    let t =
-        validate_sample(smp(BodyTemperature, "2026-12-30T08:00:00Z", 98.6, "degF")).unwrap();
+    let t = validate_sample(smp(BodyTemperature, "2026-12-30T08:00:00Z", 98.6, "degF")).unwrap();
     assert!((t.value - 37.0).abs() < 0.01, "{}", t.value);
     let o = validate_sample(smp(OxygenSaturation, "2026-12-30T08:00:00Z", 0.97, "%")).unwrap();
     assert!((o.value - 97.0).abs() < 0.01, "{}", o.value);
@@ -86,12 +85,8 @@ fn unit_conversions() {
 
 #[test]
 fn validation_rejects_out_of_range() {
-    assert!(
-        validate_sample(smp(HeartRate, "2026-12-30T08:00:00Z", 999.0, "count/min")).is_err()
-    );
-    assert!(
-        validate_sample(smp(OxygenSaturation, "2026-12-30T08:00:00Z", 140.0, "%")).is_err()
-    );
+    assert!(validate_sample(smp(HeartRate, "2026-12-30T08:00:00Z", 999.0, "count/min")).is_err());
+    assert!(validate_sample(smp(OxygenSaturation, "2026-12-30T08:00:00Z", 140.0, "%")).is_err());
     assert!(validate_sample(smp(Steps, "not-a-date", 100.0, "count")).is_err());
     assert!(validate_sample(smp(Steps, "2026-12-30T08:00:00Z", -5.0, "count")).is_err());
     let mut bp = smp(BloodPressure, "2026-12-30T08:00:00Z", 80.0, "mmHg");
@@ -132,9 +127,8 @@ fn trend_windows() {
     for n in 0..500 {
         let date = add_days("2026-12-30", -(n as i64)).unwrap();
         let v = if n < 90 { 150.0 } else { 100.0 };
-        samples.push(
-            validate_sample(smp(Steps, &format!("{}T08:00:00Z", date), v, "count")).unwrap(),
-        );
+        samples
+            .push(validate_sample(smp(Steps, &format!("{}T08:00:00Z", date), v, "count")).unwrap());
     }
     let t = trend_for_kind(&samples, Steps, Some("2026-12-30"));
     assert_eq!(t.recent_days, 90);

@@ -57,7 +57,11 @@ impl fmt::Display for HealthError {
                 min,
                 max,
                 got,
-            } => write!(f, "{} {} outside allowed range {}..={}", field, got, min, max),
+            } => write!(
+                f,
+                "{} {} outside allowed range {}..={}",
+                field, got, min, max
+            ),
             HealthError::NotFound(what) => write!(f, "not found: {}", what),
             HealthError::Conflict(what) => write!(f, "conflict: {}", what),
             HealthError::Unsupported(what) => write!(f, "unsupported: {}", what),
@@ -91,7 +95,10 @@ mod tests {
         }
         .to_string()
         .contains("40"));
-        assert_eq!(HealthError::NotFound("x".into()).to_string(), "not found: x");
+        assert_eq!(
+            HealthError::NotFound("x".into()).to_string(),
+            "not found: x"
+        );
         assert_eq!(HealthError::Conflict("x".into()).to_string(), "conflict: x");
         assert_eq!(
             HealthError::Unsupported("x".into()).to_string(),

@@ -2,11 +2,11 @@
 //! estimated-1RM curves, structural balance, and body-weight tracking
 //! (stats + goal chart). Pure functions over sessions/activities/entries.
 
-use xh_model::model::{date_to_day_number, day_number_to_date, Exercise, Muscle, Session};
 use crate::performance::{brzycki_1rm, epley_1rm};
 use crate::rings::DayActivity;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use xh_model::model::{date_to_day_number, day_number_to_date, Exercise, Muscle, Session};
 
 /// Sort by date, keeping the last entry for any duplicate date.
 fn dedup_sorted<T: Clone>(mut entries: Vec<T>, date_of: impl Fn(&T) -> &str) -> Vec<T> {
@@ -419,7 +419,7 @@ pub fn body_weight_stats(entries: &[BodyWeightEntry]) -> BodyWeightStats {
         };
     }
     let first = &v[0];
-    let last = v.last().expect("non-empty");
+    let last = v.last().unwrap_or(first);
     let change = last.weight_kg - first.weight_kg;
     let weeks = match (
         date_to_day_number(&first.date),

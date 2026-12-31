@@ -1,5 +1,5 @@
-use xh_model::model::{Equipment, Exercise, MediaRef, Muscle};
 use serde::Deserialize;
+use xh_model::model::{Equipment, Exercise, MediaRef, Muscle};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,13 +64,11 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
             media.push(MediaRef::new("animation", g.trim()));
         }
     }
-    for img in [&raw.image, &raw.image_url] {
-        if let Some(u) = img {
-            if !u.trim().is_empty() {
-                let r = MediaRef::new("image", u.trim());
-                if !media.contains(&r) {
-                    media.push(r);
-                }
+    for u in [&raw.image, &raw.image_url].into_iter().flatten() {
+        if !u.trim().is_empty() {
+            let r = MediaRef::new("image", u.trim());
+            if !media.contains(&r) {
+                media.push(r);
             }
         }
     }

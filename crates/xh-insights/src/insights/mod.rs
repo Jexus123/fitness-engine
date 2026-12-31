@@ -5,14 +5,12 @@
 //! unchanged (re-exports below). PHQ-9 safety rule (G-07) lives in
 //! mental.rs / MHL-01 and is guarded by tests.
 
+use std::collections::BTreeMap;
 use xh_health::auth::sha256_hex;
 use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
+    daily_series, parse_timestamp, timestamp_date, HealthKind, HealthSample, SleepSession,
 };
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use xh_model::model::date_to_day_number;
 
 pub mod baselines;
 pub mod body_comp;
@@ -144,9 +142,7 @@ fn valid_ts(s: &str) -> bool {
 
 // ---------------- sleep score & consistency ----------------
 
-
 pub(crate) use baselines::{hrv_daily, hrv_daily_like_for_like};
-pub(crate) use load::workout_load_minutes;
 pub use baselines::{personal_baselines, Baseline};
 pub use body_comp::{body_comp_trends, BodyCompTrend};
 pub use bp::{bp_protocol, BpProtocol};
@@ -157,28 +153,21 @@ pub use glucose::{glucose_tir, GlucoseTir};
 pub use goals::{evaluate_goals, validate_goal, GoalStatus, HealthGoal};
 pub use hearing::{hearing_dose, HearingDose};
 pub use labs::{lab_trends, validate_lab, LabResult, LabTrend};
-pub use load::{
-    resting_hr_baseline, training_load, training_load_with_context, TrainingLoad,
-};
+pub use load::{resting_hr_baseline, training_load, training_load_with_context, TrainingLoad};
 pub use longevity::{longevity, LongevityCategory, LongevityReport};
 pub use meds::{
     adherence, validate_dose, validate_medication, Adherence, Medication, MedicationDose,
 };
-pub use mental::{
-    assessment_band, validate_assessment, MentalAssessment, PHQ9_SAFETY_MESSAGE,
-};
+pub use mental::{assessment_band, validate_assessment, MentalAssessment, PHQ9_SAFETY_MESSAGE};
 pub use mobility::{mobility_trends, MobilityTrend};
 pub use race::{
-    daniels_gilbert_cost_ml_kg_min, daniels_gilbert_pct, daniels_gilbert_time_min,
-    race_predictor, race_predictor_from_workouts, riegel_time_min, RacePrediction,
-    RacePredictor,
+    daniels_gilbert_cost_ml_kg_min, daniels_gilbert_pct, daniels_gilbert_time_min, race_predictor,
+    race_predictor_from_workouts, riegel_time_min, RacePrediction, RacePredictor,
 };
 pub use readiness::{readiness, Readiness, ReadinessContributor};
 pub use report::{build_insights, validate_health_sample, InsightsReport};
 pub use rules::{rule_insights, Insight};
-pub use sensor::{
-    validate_sensor_record, SensorRecord, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS,
-};
+pub use sensor::{validate_sensor_record, SensorRecord, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS};
 pub use sleep_score::{
     sleep_consistency, sleep_score_for, sleep_scores, SleepConsistency, SleepScore,
 };

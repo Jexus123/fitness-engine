@@ -1,9 +1,9 @@
-use xh_model::model::{
-    Block, Equipment, ExecutionMode, Exercise, Muscle, Session, SetLocation, WorkoutSet,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use xh_model::model::{
+    Block, Equipment, ExecutionMode, Exercise, Muscle, Session, SetLocation, WorkoutSet,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -108,6 +108,7 @@ fn rep_scheme(goal: Goal) -> (u32, u32, u32) {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn split_for_days(days: u8) -> (&'static str, Vec<(&'static str, Vec<Muscle>, Option<u8>)>) {
     use Muscle::*;
     match days.clamp(2, 6) {
@@ -175,7 +176,7 @@ fn pick_exercises<'a>(
         })
         .collect();
     // Prefer multi-joint-looking names first (compound lifts) for the lead lift.
-    picked.sort_by(|a, b| compound_score(&b.name).cmp(&compound_score(&a.name)));
+    picked.sort_by_key(|e| std::cmp::Reverse(compound_score(&e.name)));
     picked.truncate(count);
     for e in &picked {
         used.push(e.id.clone());
@@ -243,7 +244,7 @@ pub fn generate_plan(catalog: &[Exercise], req: &PlanRequest) -> GeneratedPlan {
                         notes: String::new(),
                     })
                     .collect();
-                *weekly.entry(ex.primary).or_insert(0) += sets_per_exercise as u32;
+                *weekly.entry(ex.primary).or_insert(0) += sets_per_exercise;
                 block.exercises.push(xh_model::model::ExerciseEntry {
                     exercise_id: ex.id.clone(),
                     name: ex.name.clone(),
@@ -280,7 +281,7 @@ pub fn generate_plan(catalog: &[Exercise], req: &PlanRequest) -> GeneratedPlan {
 
 /// Volume multiplier for a plan week (1-based): ramp inside a block, deload every Nth week.
 pub fn volume_multiplier(week: u32, deload_every_weeks: u32) -> f64 {
-    if deload_every_weeks > 0 && week % deload_every_weeks == 0 {
+    if deload_every_weeks > 0 && week.is_multiple_of(deload_every_weeks) {
         0.6
     } else {
         1.0 + 0.05 * (((week - 1) % deload_every_weeks.max(1)) as f64)
@@ -328,7 +329,7 @@ pub fn muscle_load(session: &Session, catalog: &[Exercise]) -> Vec<(Muscle, u32,
             )
         })
         .collect();
-    out.sort_by(|a, b| b.1.cmp(&a.1));
+    out.sort_by_key(|e| std::cmp::Reverse(e.1));
     out
 }
 
@@ -461,10 +462,10 @@ impl GuidedSession {
     /// the execution order, where we are, and the current set with its
     /// per-exercise rest time.
     pub fn snapshot(&self) -> Value {
-        let current = self.current().and_then(|loc| {
+        let current = self.current().map(|loc| {
             let entry = &self.session.blocks[loc.block].exercises[loc.exercise];
             let set = &entry.sets[loc.set];
-            Some(json!({
+            json!({
                 "block": loc.block,
                 "exercise": loc.exercise,
                 "set": loc.set,
@@ -478,7 +479,7 @@ impl GuidedSession {
                 "rpe": set.rpe,
                 "rest_sec": entry.rest_sec,
                 "kind": set.kind,
-            }))
+            })
         });
         json!({
             "session": self.session,
@@ -612,8 +613,8 @@ mod tests {
         assert_eq!(snap["current"]["rest_sec"], 120);
         assert_eq!(snap["current"]["set_number"], 1);
         guided.skip_current();
-        assert_eq!(
-            guided
+        assert!(
+            !guided
                 .session
                 .get_set(SetLocation {
                     block: 0,
@@ -621,8 +622,7 @@ mod tests {
                     set: 0
                 })
                 .expect("set")
-                .done,
-            false
+                .done
         );
         guided.complete_current_full(Some(82.5), Some(7), Some(1.0));
         let set = guided

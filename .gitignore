@@ -3,3 +3,4 @@
 *.db-shm
 *.db-wal
 .env
+!crates/fitness-server/tests/fixtures/v010.db

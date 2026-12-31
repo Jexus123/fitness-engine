@@ -1,6 +1,6 @@
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RingGoals {
@@ -38,20 +38,11 @@ impl RingGoals {
 /// Sunday = 7, the same numbering as `date_weekday`). Stored per profile
 /// by the server; `RingGoals::default()` is only the new-user starting
 /// point, never a hard-coded override for a user who has set their own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct WeeklyRingGoals {
     pub base: RingGoals,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_weekday: BTreeMap<u8, RingGoals>,
-}
-
-impl Default for WeeklyRingGoals {
-    fn default() -> Self {
-        WeeklyRingGoals {
-            base: RingGoals::default(),
-            by_weekday: BTreeMap::new(),
-        }
-    }
 }
 
 impl WeeklyRingGoals {
@@ -127,7 +118,7 @@ pub fn compute_rings(day: &DayActivity, goals: RingGoals) -> Rings {
 fn sorted_days(days: &[DayActivity]) -> Vec<DayActivity> {
     let mut v: Vec<DayActivity> = days.to_vec();
     v.sort_by(|a, b| a.date.cmp(&b.date));
-    v.dedup_by(|a, b| if a.date == b.date { true } else { false });
+    v.dedup_by(|a, b| a.date == b.date);
     v
 }
 

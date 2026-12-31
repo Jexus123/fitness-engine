@@ -1,12 +1,7 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::BTreeMap;
+use xh_health::health::{timestamp_date, HealthKind, HealthSample, HealthWorkout};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TrainingLoad {
     pub acute_load: f64,
@@ -175,4 +170,3 @@ pub fn resting_hr_baseline(samples: &[HealthSample], as_of_day: i64) -> Option<f
 }
 
 // ---------------- blood pressure 7-day protocol ----------------
-

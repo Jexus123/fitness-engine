@@ -403,7 +403,7 @@
       </form>
       <p class="muted small" id="healthMedicationResult"></p>
       <div id="medList"></div>
-      <h3 style="margin-top:14px">Log a dose</h3>
+      <h3 class="mt14">Log a dose</h3>
       <form id="healthDoseForm" class="grid-form">
         <label>Medication<select name="medication_id" id="doseMedication"></select></label>
         <label>When<input name="taken_at" type="datetime-local" required></label>
@@ -496,8 +496,8 @@
       <h2>Import Apple Health export</h2>
       <p class="muted small">Choose export.xml from your Apple Health archive, or paste its contents. Records go to your account only. Importing the same file twice skips duplicates.</p>
       <input id="appleXmlFile" type="file" accept=".xml,text/xml">
-      <label style="margin-top:12px">Or paste XML<textarea id="appleXmlText" rows="6" placeholder="&lt;HealthData&gt;..."></textarea></label>
-      <button id="appleXmlImport" class="primary" type="button" style="margin-top:12px">Import</button>
+      <label class="mt12">Or paste XML<textarea id="appleXmlText" rows="6" placeholder="&lt;HealthData&gt;..."></textarea></label>
+      <button id="appleXmlImport" class="primary mt12" type="button">Import</button>
       <p id="appleXmlResult" class="result-line"></p>
     </div>
 
@@ -510,8 +510,8 @@
     <div class="card">
       <h2>Your readings</h2>
       <button id="healthExportBtn" type="button">Download health JSON</button>
-      <button id="clinicianReportBtn" type="button" style="margin-left:8px">Download clinician report (30 days)</button>
-      <div id="healthRecent" style="margin-top:10px"><p class="muted">Loading recent readings...</p></div>
+      <button id="clinicianReportBtn" class="ml8" type="button">Download clinician report (30 days)</button>
+      <div id="healthRecent" class="muted mt10"><p class="muted">Loading recent readings...</p></div>
     </div>
   </section>
 </main>

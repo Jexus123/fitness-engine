@@ -1,0 +1,4 @@
+# FND-04 (v0.11): unwrap/expect stay denied in engine-crate lib code;
+# test code is exempt (allow-unwrap-in-tests / allow-expect-in-tests).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

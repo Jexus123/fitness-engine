@@ -1,5 +1,5 @@
-use xh_model::model::{ExecutionMode, Session, WorkoutSet};
 use std::collections::BTreeMap;
+use xh_model::model::{ExecutionMode, Session, WorkoutSet};
 
 /// Minimal CSV line parser (handles quoted fields with escaped quotes).
 fn parse_csv_line(line: &str) -> Vec<String> {
@@ -52,6 +52,7 @@ fn slug(s: &str) -> String {
 
 /// Import a Strong or Hevy CSV export into session trees (one session per
 /// date + workout name, exercises in first-seen order, sets by set order).
+#[allow(clippy::type_complexity)]
 pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header_line = lines.next().ok_or("empty csv")?;

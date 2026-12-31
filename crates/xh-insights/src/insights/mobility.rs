@@ -1,12 +1,6 @@
 use super::*;
-use xh_health::auth::sha256_hex;
-use xh_health::health::{
-    daily_series, parse_timestamp, timestamp_date, validate_sample, HealthCharacteristics,
-    HealthKind, HealthSample, HealthWorkout, SleepSession, SleepStageKind,
-};
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde::Serialize;
+use xh_health::health::{HealthKind, HealthSample};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MobilityTrend {
     pub kind: String,
@@ -59,7 +53,7 @@ pub fn mobility_trends(samples: &[HealthSample]) -> Vec<MobilityTrend> {
             if let (Some(r), Some(b)) = (recent, baseline) {
                 if b.abs() > 1e-9 {
                     pct = Some(round1((r - b) / b.abs() * 100.0));
-                    let p = pct.unwrap();
+                    let p = pct.unwrap_or(0.0);
                     let thresh = match kind {
                         HealthKind::StairAscentSpeed | HealthKind::StairDescentSpeed => 10.0,
                         HealthKind::WalkingAsymmetryPercent => 20.0,
@@ -74,11 +68,8 @@ pub fn mobility_trends(samples: &[HealthSample]) -> Vec<MobilityTrend> {
                     };
                     if bad {
                         alert = Some(format!("{} drifting down/up vs your 90-day baseline ({:+.1}%) — worth watching; trend only, not an event classification", label, p));
-                        alert = Some(
-                            alert
-                                .unwrap()
-                                .replace("down/up", if *worse_down { "down" } else { "up" }),
-                        );
+                        alert = alert
+                            .map(|a| a.replace("down/up", if *worse_down { "down" } else { "up" }));
                     }
                 }
             }
@@ -96,4 +87,3 @@ pub fn mobility_trends(samples: &[HealthSample]) -> Vec<MobilityTrend> {
 }
 
 // ---------------- sleep-associated vitals ----------------
-

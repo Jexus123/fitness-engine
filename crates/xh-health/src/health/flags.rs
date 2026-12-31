@@ -1,10 +1,6 @@
-use super::*;
-use crate::auth::sha256_hex;
-use xh_model::model::{date_to_day_number, date_weekday, day_number_to_date};
-use xh_strength::rings::DayActivity;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 use super::summary::sorted_samples;
+use super::*;
+use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HealthFlag {
     pub kind: String,
@@ -134,4 +130,3 @@ pub fn range_flags(samples: &[HealthSample], sleeps: &[SleepSession]) -> Vec<Hea
     }
     out
 }
-

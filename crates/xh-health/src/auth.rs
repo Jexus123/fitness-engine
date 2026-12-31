@@ -20,6 +20,11 @@ pub const DEFAULT_PBKDF2_ITERATIONS: u32 = 210_000;
 pub const PASSWORD_MIN_LEN: usize = 8;
 pub const SESSION_TOKEN_BYTES: usize = 32;
 pub const SESSION_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+/// Session idle timeout (SEC-03): a session dies after 30 days without use.
+pub const SESSION_IDLE_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+/// Session absolute lifetime (SEC-03): no session outlives 90 days from
+/// creation, however active it stays.
+pub const SESSION_ABSOLUTE_TTL_SECS: u64 = 90 * 24 * 60 * 60;
 pub const LEGACY_PROFILE_ID: &str = "local";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -559,8 +564,7 @@ pub fn hash_password_argon2(
 ) -> Result<String, AuthError> {
     use argon2::password_hash::{PasswordHasher, SaltString};
     use argon2::{Algorithm, Argon2, Params, Version};
-    let salt_string =
-        SaltString::encode_b64(salt).map_err(|_| AuthError::MalformedHash)?;
+    let salt_string = SaltString::encode_b64(salt).map_err(|_| AuthError::MalformedHash)?;
     let argon_params = Params::new(params.m_kib, params.t, params.p, None)
         .map_err(|_| AuthError::MalformedHash)?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, argon_params);
@@ -604,15 +608,17 @@ pub fn password_hash_needs_upgrade(encoded: &str) -> bool {
     if let Some(rest) = encoded.strip_prefix("$argon2id$") {
         // PHC params segment looks like v=19$m=19456,t=2,p=1$...
         for seg in rest.split('$') {
-            if let Some(m) = seg.strip_prefix("v=19$m=").or_else(|| seg.strip_prefix("m=")) {
+            if let Some(m) = seg
+                .strip_prefix("v=19$m=")
+                .or_else(|| seg.strip_prefix("m="))
+            {
                 let digits: String = m.chars().take_while(|c| c.is_ascii_digit()).collect();
                 if let Ok(mem) = digits.parse::<u32>() {
                     return mem < Argon2Params::default().m_kib;
                 }
             }
-            if seg.starts_with("m=") {
-                let digits: String =
-                    seg[2..].chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Some(rest) = seg.strip_prefix("m=") {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
                 if let Ok(mem) = digits.parse::<u32>() {
                     return mem < Argon2Params::default().m_kib;
                 }
@@ -630,10 +636,8 @@ pub fn password_hash_needs_upgrade(encoded: &str) -> bool {
 /// Argon2id cost when the email does not exist (timing defence parity
 /// with [`dummy_password_hash`]).
 pub fn dummy_argon2_hash(params: &Argon2Params) -> String {
-    match hash_password_argon2("dummy-password-that-never-matches", &[7u8; 16], params) {
-        Ok(h) => h,
-        Err(_) => String::new(),
-    }
+    hash_password_argon2("dummy-password-that-never-matches", &[7u8; 16], params)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -643,9 +647,12 @@ mod argon2_tests {
     #[test]
     fn argon2_round_trip_and_legacy_upgrade_detection() {
         let params = ARGON2_TEST_PARAMS;
-        let encoded = hash_password_argon2("correct horse battery", &[42u8; 16], &params)
-            .unwrap();
-        assert!(encoded.starts_with("$argon2id$v=19$m=256,t=1,p=1$"), "{}", encoded);
+        let encoded = hash_password_argon2("correct horse battery", &[42u8; 16], &params).unwrap();
+        assert!(
+            encoded.starts_with("$argon2id$v=19$m=256,t=1,p=1$"),
+            "{}",
+            encoded
+        );
         assert!(verify_password_argon2("correct horse battery", &encoded));
         assert!(verify_password_any("correct horse battery", &encoded));
         assert!(!verify_password_any("wrong horse", &encoded));
@@ -661,7 +668,11 @@ mod argon2_tests {
         assert!(!password_hash_needs_upgrade(&prod));
         // Legacy PBKDF2 at 210k still verifies via the any-format path
         // and is flagged for upgrade; a low-iteration PBKDF2 also is.
-        let legacy = hash_password("correct horse battery", &[44u8; 16], DEFAULT_PBKDF2_ITERATIONS);
+        let legacy = hash_password(
+            "correct horse battery",
+            &[44u8; 16],
+            DEFAULT_PBKDF2_ITERATIONS,
+        );
         assert!(verify_password_any("correct horse battery", &legacy));
         assert!(password_hash_needs_upgrade(&legacy));
         let weak = hash_password("correct horse battery", &[45u8; 16], 1_000);

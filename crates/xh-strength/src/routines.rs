@@ -2,9 +2,9 @@
 //! Push/Pull/Legs, Upper/Lower, Full Body and 5x5, built over the seed
 //! catalogue ids so they are loadable and guided-startable immediately.
 
-use xh_model::model::{ExecutionMode, ExerciseEntry, Session, SetKind, WorkoutSet};
 use crate::performance::ProgressionSystem;
 use serde::Serialize;
+use xh_model::model::{ExecutionMode, ExerciseEntry, Session, SetKind, WorkoutSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RoutineDay {
