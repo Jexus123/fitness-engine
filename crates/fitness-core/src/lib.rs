@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! fitness-core: a pure-rust fitness engine.
 //!
 //! One engine, no I/O, no UI: exercise catalogue, workout tree model
@@ -10,26 +11,62 @@
 //! engine with insights (health.rs/insights.rs), and the XEN-native sensor/HAL adapter layer (xen_sensor.rs) that feeds sensor records and
 //! health samples from XEN device buses. fitness-engine targets XEN OS only; there are no iOS/Android shells.
 
-pub mod auth;
-pub mod catalog;
-pub mod engine;
-pub mod health;
-pub mod import;
-pub mod insights;
-pub mod model;
-pub mod performance;
-pub mod progress;
-pub mod rings;
-pub mod routines;
-pub mod sync;
-pub mod xen_sensor;
-pub mod zones;
+// FND-02: fitness-core is now a facade crate. The engine logic lives in
+// the xh-* crates (xh-model, xh-strength, xh-health, xh-insights,
+// xh-cardio, xh-sync); these module declarations keep every historical
+// `fitness_core::<module>::<item>` path working unchanged.
+pub mod auth {
+    pub use xh_health::auth::*;
+}
+pub mod catalog {
+    pub use xh_strength::catalog::*;
+}
+pub mod engine {
+    pub use xh_strength::engine::*;
+}
+pub mod health {
+    pub use xh_health::health::*;
+}
+pub mod import {
+    pub use xh_strength::import::*;
+}
+pub mod insights {
+    pub use xh_insights::insights::*;
+}
+pub mod model {
+    pub use xh_model::model::*;
+}
+pub mod performance {
+    pub use xh_strength::performance::*;
+}
+pub mod progress {
+    pub use xh_strength::progress::*;
+}
+pub mod rings {
+    pub use xh_strength::rings::*;
+}
+pub mod routines {
+    pub use xh_strength::routines::*;
+}
+pub mod sync {
+    pub use xh_sync::sync::*;
+}
+pub mod xen_sensor {
+    pub use xh_insights::xen_sensor::*;
+}
+pub mod zones {
+    pub use xh_cardio::zones::*;
+}
+
+pub use xh_model::{new_ulid, Date, HealthError, Timestamp};
 
 pub use auth::{
-    authenticate_account, authorize_profile, constant_time_eq, dummy_password_hash, hash_password,
+    argon2_params_for_env, authenticate_account, authorize_profile, constant_time_eq,
+    dummy_argon2_hash, dummy_password_hash, hash_password, hash_password_argon2,
     hash_session_token, hex_decode, hex_encode, iterations_in_hash, new_profile_id,
-    normalize_email, pbkdf2_sha256, register_account, session_expiry, session_is_valid,
-    session_token_from_entropy, sha256_hex, validate_password, verify_password, AuthError,
+    normalize_email, password_hash_needs_upgrade, pbkdf2_sha256, register_account,
+    session_expiry, session_is_valid, session_token_from_entropy, sha256_hex, validate_password,
+    verify_password, verify_password_any, verify_password_argon2, Argon2Params, AuthError,
     Credential, CredentialStore, UserAccount, DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID,
     PASSWORD_MIN_LEN, SESSION_TTL_SECS,
 };

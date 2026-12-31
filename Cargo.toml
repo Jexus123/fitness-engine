@@ -1,6 +1,24 @@
 [workspace]
 resolver = "2"
-members = ["crates/fitness-core", "crates/fitness-server"]
+members = [
+    "crates/fitness-core",
+    "crates/fitness-server",
+    "crates/xh-cardio",
+    "crates/xh-coach",
+    "crates/xh-files",
+    "crates/xh-fhir",
+    "crates/xh-gps",
+    "crates/xh-health",
+    "crates/xh-hrv",
+    "crates/xh-insights",
+    "crates/xh-mcp",
+    "crates/xh-model",
+    "crates/xh-nutrition",
+    "crates/xh-sleep",
+    "crates/xh-store",
+    "crates/xh-strength",
+    "crates/xh-sync",
+]
 
 [profile.release]
 opt-level = 3

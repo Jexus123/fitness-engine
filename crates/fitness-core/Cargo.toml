@@ -5,6 +5,9 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
+xh-cardio = { path = "../xh-cardio" }
+xh-health = { path = "../xh-health" }
+xh-insights = { path = "../xh-insights" }
+xh-model = { path = "../xh-model" }
+xh-strength = { path = "../xh-strength" }
+xh-sync = { path = "../xh-sync" }
