@@ -40,7 +40,10 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
     let raw: OpenGymRaw = serde_json::from_str(text).map_err(|e| e.to_string())?;
     if raw.name.trim().is_empty() {
         return Err(match &raw.variant_of {
-            Some(base) => format!("variant stub {} -> {} (import its base exercise instead)", raw.id, base),
+            Some(base) => format!(
+                "variant stub {} -> {} (import its base exercise instead)",
+                raw.id, base
+            ),
             None => format!("missing field `name` for exercise {}", raw.id),
         });
     }
@@ -79,7 +82,12 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
         id: raw.id,
         name: raw.name,
         primary,
-        secondary: raw.secondary_muscles.iter().map(|s| Muscle::from_loose(s)).filter(|m| *m != Muscle::Other).collect(),
+        secondary: raw
+            .secondary_muscles
+            .iter()
+            .map(|s| Muscle::from_loose(s))
+            .filter(|m| *m != Muscle::Other)
+            .collect(),
         equipment: Equipment::from_loose(&raw.equipment),
         body_part: raw.body_part,
         category: raw.category,
@@ -96,7 +104,10 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
 /// under FITNESS_MEDIA_BASE_URL to make them playable.
 pub fn opengym_media_refs(exercise_id: &str) -> Vec<MediaRef> {
     vec![
-        MediaRef::new("still", format!("catalogue/media/still/{}.webp", exercise_id)),
+        MediaRef::new(
+            "still",
+            format!("catalogue/media/still/{}.webp", exercise_id),
+        ),
         MediaRef::new("clip", format!("catalogue/media/clip/{}.mp4", exercise_id)),
     ]
 }
@@ -113,10 +124,18 @@ pub fn exercise_media_urls(ex: &Exercise) -> Vec<String> {
 }
 
 fn join_media_url(base: &str, url: &str) -> String {
-    if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") || base.is_empty() {
+    if url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with("data:")
+        || base.is_empty()
+    {
         return url.to_string();
     }
-    format!("{}/{}", base.trim_end_matches('/'), url.trim_start_matches('/'))
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        url.trim_start_matches('/')
+    )
 }
 
 /// Rewrite relative media urls of one exercise onto a base url (e.g. the
@@ -145,7 +164,10 @@ pub fn apply_media_base_to_exercise(ex: &mut Exercise, base: &str) -> usize {
 
 /// Rewrite relative media urls for a whole catalogue onto a base url.
 pub fn apply_media_base(catalog: &mut [Exercise], base: &str) -> usize {
-    catalog.iter_mut().map(|e| apply_media_base_to_exercise(e, base)).sum()
+    catalog
+        .iter_mut()
+        .map(|e| apply_media_base_to_exercise(e, base))
+        .sum()
 }
 
 pub fn import_opengym_many(texts: &[String]) -> (Vec<Exercise>, Vec<String>) {
@@ -183,13 +205,27 @@ pub fn search_catalog<'a>(
             if q.is_empty() {
                 return true;
             }
-            let hay = format!("{} {} {} {}", e.name.to_lowercase(), e.id.to_lowercase(), e.category.to_lowercase(), e.body_part.to_lowercase());
+            let hay = format!(
+                "{} {} {} {}",
+                e.name.to_lowercase(),
+                e.id.to_lowercase(),
+                e.category.to_lowercase(),
+                e.body_part.to_lowercase()
+            );
             q.split_whitespace().all(|w| hay.contains(w))
         })
         .collect()
 }
 
-fn ex(id: &str, name: &str, primary: Muscle, secondary: Vec<Muscle>, equipment: Equipment, body_part: &str, instruction: &str) -> Exercise {
+fn ex(
+    id: &str,
+    name: &str,
+    primary: Muscle,
+    secondary: Vec<Muscle>,
+    equipment: Equipment,
+    body_part: &str,
+    instruction: &str,
+) -> Exercise {
     Exercise {
         id: id.to_string(),
         name: name.to_string(),
@@ -212,30 +248,222 @@ pub fn seed_catalog() -> Vec<Exercise> {
     use Equipment::*;
     use Muscle::*;
     vec![
-        ex("bench-press", "Bench Press", Chest, vec![Triceps, Shoulders], Barbell, "chest", "Lower the bar to mid-chest under control, then press up and slightly back."),
-        ex("incline-db-press", "Incline Dumbbell Press", Chest, vec![Shoulders, Triceps], Dumbbell, "chest", "Press the dumbbells up from shoulder height on a 30-45 degree incline."),
-        ex("push-up", "Push-Up", Chest, vec![Triceps, Abs], BodyWeight, "chest", "Keep a straight line from head to heels and lower until your chest nears the floor."),
-        ex("overhead-press", "Overhead Press", Shoulders, vec![Triceps], Barbell, "shoulders", "Press the bar overhead, squeezing your glutes and bracing your core."),
-        ex("lateral-raise", "Lateral Raise", Shoulders, vec![], Dumbbell, "shoulders", "Raise the dumbbells out to the sides with a slight bend in the elbows."),
-        ex("pull-up", "Pull-Up", Back, vec![Biceps, Forearms], BodyWeight, "back", "Pull your chin over the bar, then lower yourself slowly."),
-        ex("barbell-row", "Barbell Row", Back, vec![Biceps, Hamstrings], Barbell, "back", "Hinge to about 45 degrees and row the bar into your lower ribs."),
-        ex("lat-pulldown", "Lat Pulldown", Back, vec![Biceps], Machine, "back", "Drive your elbows down and back as you pull the bar to your upper chest."),
-        ex("deadlift", "Deadlift", Hamstrings, vec![Glutes, Back], Barbell, "upper legs", "Push the floor away, keeping the bar close to your shins and thighs."),
-        ex("squat", "Barbell Squat", Quads, vec![Glutes, Hamstrings], Barbell, "upper legs", "Sit down between your heels and drive up through your whole foot."),
-        ex("leg-press", "Leg Press", Quads, vec![Glutes], Machine, "upper legs", "Lower the sled until your knees reach about 90 degrees, then press."),
-        ex("romanian-deadlift", "Romanian Deadlift", Hamstrings, vec![Glutes], Barbell, "upper legs", "Hinge at the hips, sliding the bar down your thighs with soft knees."),
-        ex("hip-thrust", "Hip Thrust", Glutes, vec![Hamstrings], Barbell, "upper legs", "Drive your hips up until your torso and thighs form a straight line."),
-        ex("calf-raise", "Calf Raise", Calves, vec![], Machine, "lower legs", "Press through the balls of your feet and pause at the top."),
-        ex("dumbbell-curl", "Dumbbell Curl", Biceps, vec![Forearms], Dumbbell, "upper arms", "Curl without swinging, keeping your elbows pinned at your sides."),
-        ex("hammer-curl", "Hammer Curl", Biceps, vec![Forearms], Dumbbell, "upper arms", "Curl with a neutral grip, palms facing each other."),
-        ex("triceps-pushdown", "Triceps Pushdown", Triceps, vec![], Cable, "upper arms", "Lock your elbows at your sides and press the rope down and apart."),
-        ex("bench-dip", "Bench Dip", Triceps, vec![Chest, Shoulders], BodyWeight, "upper arms", "Lower with your elbows tracking back, then press through your palms."),
-        ex("plank", "Plank", Abs, vec![Shoulders], BodyWeight, "waist", "Hold a straight line from head to heels, breathing steadily."),
-        ex("cable-crunch", "Cable Crunch", Abs, vec![Obliques], Cable, "waist", "Curl your ribs toward your pelvis, exhaling as you crunch."),
-        ex("farmer-carry", "Farmer Carry", Forearms, vec![Shoulders, FullBody], Kettlebell, "shoulders", "Carry heavy weights at your sides with tall posture and short steps."),
-        ex("goblet-squat", "Goblet Squat", Quads, vec![Glutes, Abs], Kettlebell, "upper legs", "Hold the kettlebell at your chest and squat between your heels."),
-        ex("band-row", "Band Row", Back, vec![Biceps], Band, "back", "Row the band into your ribs, squeezing your shoulder blades together."),
-        ex("run", "Run", Cardio, vec![Quads, Calves], BodyWeight, "cardio", "Run at a pace where you can still speak in short sentences."),
+        ex(
+            "bench-press",
+            "Bench Press",
+            Chest,
+            vec![Triceps, Shoulders],
+            Barbell,
+            "chest",
+            "Lower the bar to mid-chest under control, then press up and slightly back.",
+        ),
+        ex(
+            "incline-db-press",
+            "Incline Dumbbell Press",
+            Chest,
+            vec![Shoulders, Triceps],
+            Dumbbell,
+            "chest",
+            "Press the dumbbells up from shoulder height on a 30-45 degree incline.",
+        ),
+        ex(
+            "push-up",
+            "Push-Up",
+            Chest,
+            vec![Triceps, Abs],
+            BodyWeight,
+            "chest",
+            "Keep a straight line from head to heels and lower until your chest nears the floor.",
+        ),
+        ex(
+            "overhead-press",
+            "Overhead Press",
+            Shoulders,
+            vec![Triceps],
+            Barbell,
+            "shoulders",
+            "Press the bar overhead, squeezing your glutes and bracing your core.",
+        ),
+        ex(
+            "lateral-raise",
+            "Lateral Raise",
+            Shoulders,
+            vec![],
+            Dumbbell,
+            "shoulders",
+            "Raise the dumbbells out to the sides with a slight bend in the elbows.",
+        ),
+        ex(
+            "pull-up",
+            "Pull-Up",
+            Back,
+            vec![Biceps, Forearms],
+            BodyWeight,
+            "back",
+            "Pull your chin over the bar, then lower yourself slowly.",
+        ),
+        ex(
+            "barbell-row",
+            "Barbell Row",
+            Back,
+            vec![Biceps, Hamstrings],
+            Barbell,
+            "back",
+            "Hinge to about 45 degrees and row the bar into your lower ribs.",
+        ),
+        ex(
+            "lat-pulldown",
+            "Lat Pulldown",
+            Back,
+            vec![Biceps],
+            Machine,
+            "back",
+            "Drive your elbows down and back as you pull the bar to your upper chest.",
+        ),
+        ex(
+            "deadlift",
+            "Deadlift",
+            Hamstrings,
+            vec![Glutes, Back],
+            Barbell,
+            "upper legs",
+            "Push the floor away, keeping the bar close to your shins and thighs.",
+        ),
+        ex(
+            "squat",
+            "Barbell Squat",
+            Quads,
+            vec![Glutes, Hamstrings],
+            Barbell,
+            "upper legs",
+            "Sit down between your heels and drive up through your whole foot.",
+        ),
+        ex(
+            "leg-press",
+            "Leg Press",
+            Quads,
+            vec![Glutes],
+            Machine,
+            "upper legs",
+            "Lower the sled until your knees reach about 90 degrees, then press.",
+        ),
+        ex(
+            "romanian-deadlift",
+            "Romanian Deadlift",
+            Hamstrings,
+            vec![Glutes],
+            Barbell,
+            "upper legs",
+            "Hinge at the hips, sliding the bar down your thighs with soft knees.",
+        ),
+        ex(
+            "hip-thrust",
+            "Hip Thrust",
+            Glutes,
+            vec![Hamstrings],
+            Barbell,
+            "upper legs",
+            "Drive your hips up until your torso and thighs form a straight line.",
+        ),
+        ex(
+            "calf-raise",
+            "Calf Raise",
+            Calves,
+            vec![],
+            Machine,
+            "lower legs",
+            "Press through the balls of your feet and pause at the top.",
+        ),
+        ex(
+            "dumbbell-curl",
+            "Dumbbell Curl",
+            Biceps,
+            vec![Forearms],
+            Dumbbell,
+            "upper arms",
+            "Curl without swinging, keeping your elbows pinned at your sides.",
+        ),
+        ex(
+            "hammer-curl",
+            "Hammer Curl",
+            Biceps,
+            vec![Forearms],
+            Dumbbell,
+            "upper arms",
+            "Curl with a neutral grip, palms facing each other.",
+        ),
+        ex(
+            "triceps-pushdown",
+            "Triceps Pushdown",
+            Triceps,
+            vec![],
+            Cable,
+            "upper arms",
+            "Lock your elbows at your sides and press the rope down and apart.",
+        ),
+        ex(
+            "bench-dip",
+            "Bench Dip",
+            Triceps,
+            vec![Chest, Shoulders],
+            BodyWeight,
+            "upper arms",
+            "Lower with your elbows tracking back, then press through your palms.",
+        ),
+        ex(
+            "plank",
+            "Plank",
+            Abs,
+            vec![Shoulders],
+            BodyWeight,
+            "waist",
+            "Hold a straight line from head to heels, breathing steadily.",
+        ),
+        ex(
+            "cable-crunch",
+            "Cable Crunch",
+            Abs,
+            vec![Obliques],
+            Cable,
+            "waist",
+            "Curl your ribs toward your pelvis, exhaling as you crunch.",
+        ),
+        ex(
+            "farmer-carry",
+            "Farmer Carry",
+            Forearms,
+            vec![Shoulders, FullBody],
+            Kettlebell,
+            "shoulders",
+            "Carry heavy weights at your sides with tall posture and short steps.",
+        ),
+        ex(
+            "goblet-squat",
+            "Goblet Squat",
+            Quads,
+            vec![Glutes, Abs],
+            Kettlebell,
+            "upper legs",
+            "Hold the kettlebell at your chest and squat between your heels.",
+        ),
+        ex(
+            "band-row",
+            "Band Row",
+            Back,
+            vec![Biceps],
+            Band,
+            "back",
+            "Row the band into your ribs, squeezing your shoulder blades together.",
+        ),
+        ex(
+            "run",
+            "Run",
+            Cardio,
+            vec![Quads, Calves],
+            BodyWeight,
+            "cardio",
+            "Run at a pace where you can still speak in short sentences.",
+        ),
     ]
 }
 
@@ -273,8 +501,16 @@ mod tests {
         let json = r#"{"id":"0001","name":"3/4 sit-up","bodyPart":"waist","equipment":"body weight","target":"abs","instructions":["Lie flat."]}"#;
         let e = import_opengym_json(json).expect("import");
         let urls = exercise_media_urls(&e);
-        assert!(urls.contains(&"catalogue/media/still/0001.webp".to_string()), "{:?}", urls);
-        assert!(urls.contains(&"catalogue/media/clip/0001.mp4".to_string()), "{:?}", urls);
+        assert!(
+            urls.contains(&"catalogue/media/still/0001.webp".to_string()),
+            "{:?}",
+            urls
+        );
+        assert!(
+            urls.contains(&"catalogue/media/clip/0001.mp4".to_string()),
+            "{:?}",
+            urls
+        );
         // Explicit gifUrl wins and is a single animation reference.
         let gif = r#"{"id":"x1","name":"Gif Ex","bodyPart":"chest","equipment":"body weight","target":"chest","gifUrl":"https://cdn.example/x.gif","instructions":[]}"#;
         let g = import_opengym_json(gif).expect("import gif");
@@ -286,7 +522,8 @@ mod tests {
         assert_eq!(apply_media_base(&mut cat, ""), 0);
         let n = apply_media_base(&mut cat, "https://files.example/og/");
         assert_eq!(n, 3); // 2 media urls + media_ref on the first exercise; the absolute gif is untouched
-        assert!(exercise_media_urls(&cat[0]).contains(&"https://files.example/og/catalogue/media/clip/0001.mp4".to_string()));
+        assert!(exercise_media_urls(&cat[0])
+            .contains(&"https://files.example/og/catalogue/media/clip/0001.mp4".to_string()));
         assert!(exercise_media_urls(&cat[1]).contains(&"https://cdn.example/x.gif".to_string()));
     }
 }

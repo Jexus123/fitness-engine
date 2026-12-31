@@ -45,7 +45,9 @@ impl fmt::Display for AuthError {
             AuthError::InvalidCredentials => write!(f, "invalid email or password"),
             AuthError::CredentialTaken => write!(f, "credential already registered"),
             AuthError::UnknownCredential => write!(f, "unknown credential"),
-            AuthError::SignCountRollback => write!(f, "credential sign count did not increase (possible clone)"),
+            AuthError::SignCountRollback => {
+                write!(f, "credential sign count did not increase (possible clone)")
+            }
             AuthError::ProfileMismatch => write!(f, "resource belongs to a different profile"),
             AuthError::InvalidEntropy => write!(f, "entropy too short"),
             AuthError::MalformedHash => write!(f, "malformed password hash"),
@@ -171,10 +173,11 @@ pub fn hash_password(password: &str, salt: &[u8], iterations: u32) -> String {
 
 pub fn verify_password(password: &str, encoded: &str) -> bool {
     let mut parts = encoded.split('$');
-    let (scheme, iter_s, salt_hex, dk_hex) = match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
-        _ => return false,
-    };
+    let (scheme, iter_s, salt_hex, dk_hex) =
+        match (parts.next(), parts.next(), parts.next(), parts.next()) {
+            (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
+            _ => return false,
+        };
     if scheme != "pbkdf2-sha256" || parts.next().is_some() {
         return false;
     }
@@ -270,7 +273,10 @@ pub fn session_is_valid(expires_at_unix: u64, now_unix: u64) -> bool {
 /// Per-profile isolation guard: an authenticated profile may only touch
 /// resources whose profile_id equals its own. An empty requested
 /// profile means "my own".
-pub fn authorize_profile(auth_profile_id: &str, requested_profile_id: &str) -> Result<(), AuthError> {
+pub fn authorize_profile(
+    auth_profile_id: &str,
+    requested_profile_id: &str,
+) -> Result<(), AuthError> {
     if auth_profile_id.is_empty() {
         return Err(AuthError::ProfileMismatch);
     }
@@ -338,7 +344,11 @@ pub fn register_account(
 
 /// Pure login check: unknown email and wrong password both return the
 /// same `InvalidCredentials` error.
-pub fn authenticate_account<'a>(existing: &'a [UserAccount], email: &str, password: &str) -> Result<&'a UserAccount, AuthError> {
+pub fn authenticate_account<'a>(
+    existing: &'a [UserAccount],
+    email: &str,
+    password: &str,
+) -> Result<&'a UserAccount, AuthError> {
     let email = normalize_email(email).map_err(|_| AuthError::InvalidCredentials)?;
     match existing.iter().find(|u| u.email == email) {
         Some(u) if verify_password(password, &u.password_hash) => Ok(u),
@@ -377,7 +387,10 @@ impl Credential {
         transports: Vec<String>,
         created_at: &str,
     ) -> Result<Credential, AuthError> {
-        if credential_id.trim().is_empty() || public_key.trim().is_empty() || profile_id.trim().is_empty() {
+        if credential_id.trim().is_empty()
+            || public_key.trim().is_empty()
+            || profile_id.trim().is_empty()
+        {
             return Err(AuthError::InvalidCredentials);
         }
         Ok(Credential {
@@ -417,12 +430,16 @@ pub struct CredentialStore {
 
 impl CredentialStore {
     pub fn new() -> CredentialStore {
-        CredentialStore { credentials: Vec::new() }
+        CredentialStore {
+            credentials: Vec::new(),
+        }
     }
 
     pub fn add(&mut self, credential: Credential) -> Result<(), AuthError> {
         if credential.kind != "password"
-            && self.credentials.iter().any(|c| c.credential_id == credential.credential_id && !credential.credential_id.is_empty())
+            && self.credentials.iter().any(|c| {
+                c.credential_id == credential.credential_id && !credential.credential_id.is_empty()
+            })
         {
             return Err(AuthError::CredentialTaken);
         }
@@ -438,12 +455,20 @@ impl CredentialStore {
     }
 
     pub fn credentials_for_profile(&self, profile_id: &str) -> Vec<&Credential> {
-        self.credentials.iter().filter(|c| c.profile_id == profile_id).collect()
+        self.credentials
+            .iter()
+            .filter(|c| c.profile_id == profile_id)
+            .collect()
     }
 
     /// WebAuthn clone detection input: once a credential has reported a
     /// non-zero sign count, later assertions must strictly increase it.
-    pub fn update_sign_count(&mut self, credential_id: &str, new_count: u64, used_at: &str) -> Result<(), AuthError> {
+    pub fn update_sign_count(
+        &mut self,
+        credential_id: &str,
+        new_count: u64,
+        used_at: &str,
+    ) -> Result<(), AuthError> {
         let cred = self
             .credentials
             .iter_mut()
@@ -464,8 +489,14 @@ mod tests {
 
     #[test]
     fn sha256_known_vectors() {
-        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_eq!(
             sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
             "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
@@ -476,9 +507,18 @@ mod tests {
     fn pbkdf2_known_vectors() {
         // RFC-style vectors for PBKDF2-HMAC-SHA256 ("password"/"salt"),
         // cross-checked with Python hashlib.pbkdf2_hmac.
-        assert_eq!(hex_encode(&pbkdf2_sha256(b"password", b"salt", 1)), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
-        assert_eq!(hex_encode(&pbkdf2_sha256(b"password", b"salt", 2)), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
-        assert_eq!(hex_encode(&pbkdf2_sha256(b"password", b"salt", 4096)), "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a");
+        assert_eq!(
+            hex_encode(&pbkdf2_sha256(b"password", b"salt", 1)),
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+        assert_eq!(
+            hex_encode(&pbkdf2_sha256(b"password", b"salt", 2)),
+            "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+        );
+        assert_eq!(
+            hex_encode(&pbkdf2_sha256(b"password", b"salt", 4096)),
+            "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+        );
     }
 
     #[test]
@@ -492,39 +532,88 @@ mod tests {
         assert!(!verify_password("correct horse battery", "not-a-hash"));
         // Tampered derived key fails.
         let mut tampered = encoded.clone();
-        tampered.replace_range(tampered.len() - 1.., if tampered.ends_with('0') { "1" } else { "0" });
+        tampered.replace_range(
+            tampered.len() - 1..,
+            if tampered.ends_with('0') { "1" } else { "0" },
+        );
         assert!(!verify_password("correct horse battery", &tampered));
         // Different salt -> different hash for the same password.
-        assert_ne!(encoded, hash_password("correct horse battery", &[43u8; 16], 1_000));
+        assert_ne!(
+            encoded,
+            hash_password("correct horse battery", &[43u8; 16], 1_000)
+        );
     }
 
     #[test]
     fn register_login_and_duplicate_rules() {
         let mut users: Vec<UserAccount> = Vec::new();
-        let u = register_account(&users, "u_test1".into(), "  Fedrick@Example.COM ", "Fedrick", "hunter2-hunter2", &[1u8; 16], 1_000, "2026-12-30")
-            .expect("register");
+        let u = register_account(
+            &users,
+            "u_test1".into(),
+            "  Fedrick@Example.COM ",
+            "Fedrick",
+            "hunter2-hunter2",
+            &[1u8; 16],
+            1_000,
+            "2026-12-30",
+        )
+        .expect("register");
         assert_eq!(u.email, "fedrick@example.com");
         assert!(!u.password_hash.contains("hunter2"));
         users.push(u.clone());
         // Duplicate email (any case) is rejected.
         assert_eq!(
-            register_account(&users, "u_test2".into(), "FEDRICK@example.com", "Copy", "another-password", &[2u8; 16], 1_000, "2026-12-30"),
+            register_account(
+                &users,
+                "u_test2".into(),
+                "FEDRICK@example.com",
+                "Copy",
+                "another-password",
+                &[2u8; 16],
+                1_000,
+                "2026-12-30"
+            ),
             Err(AuthError::EmailTaken)
         );
         // Bad email and weak password are rejected.
         assert_eq!(
-            register_account(&users, "u_test3".into(), "not-an-email", "X", "another-password", &[2u8; 16], 1_000, "2026-12-30"),
+            register_account(
+                &users,
+                "u_test3".into(),
+                "not-an-email",
+                "X",
+                "another-password",
+                &[2u8; 16],
+                1_000,
+                "2026-12-30"
+            ),
             Err(AuthError::InvalidEmail)
         );
         assert!(matches!(
-            register_account(&users, "u_test4".into(), "new@example.com", "X", "short", &[2u8; 16], 1_000, "2026-12-30"),
+            register_account(
+                &users,
+                "u_test4".into(),
+                "new@example.com",
+                "X",
+                "short",
+                &[2u8; 16],
+                1_000,
+                "2026-12-30"
+            ),
             Err(AuthError::WeakPassword(_))
         ));
         // Login works with the right password; unknown email and wrong
         // password produce the identical error.
-        assert_eq!(authenticate_account(&users, "fedrick@example.com", "hunter2-hunter2").expect("login").id, "u_test1");
-        let wrong = authenticate_account(&users, "fedrick@example.com", "wrong-password").unwrap_err();
-        let unknown = authenticate_account(&users, "ghost@example.com", "hunter2-hunter2").unwrap_err();
+        assert_eq!(
+            authenticate_account(&users, "fedrick@example.com", "hunter2-hunter2")
+                .expect("login")
+                .id,
+            "u_test1"
+        );
+        let wrong =
+            authenticate_account(&users, "fedrick@example.com", "wrong-password").unwrap_err();
+        let unknown =
+            authenticate_account(&users, "ghost@example.com", "hunter2-hunter2").unwrap_err();
         assert_eq!(wrong, AuthError::InvalidCredentials);
         assert_eq!(wrong, unknown);
     }
@@ -538,10 +627,16 @@ mod tests {
         assert_ne!(hashed, token);
         assert_eq!(hashed.len(), 64);
         assert_eq!(hash_session_token(&token), hashed);
-        assert!(constant_time_eq(hashed.as_bytes(), hash_session_token(&token).as_bytes()));
+        assert!(constant_time_eq(
+            hashed.as_bytes(),
+            hash_session_token(&token).as_bytes()
+        ));
         assert!(!constant_time_eq(hashed.as_bytes(), token.as_bytes()));
         // Short entropy is refused rather than stretched into a token.
-        assert_eq!(session_token_from_entropy(&[1u8; 8]), Err(AuthError::InvalidEntropy));
+        assert_eq!(
+            session_token_from_entropy(&[1u8; 8]),
+            Err(AuthError::InvalidEntropy)
+        );
         let exp = session_expiry(1_000, SESSION_TTL_SECS);
         assert!(session_is_valid(exp, 1_000));
         assert!(!session_is_valid(exp, exp));
@@ -552,8 +647,14 @@ mod tests {
     fn profile_isolation_guard() {
         assert!(authorize_profile("u_alice", "u_alice").is_ok());
         assert!(authorize_profile("u_alice", "").is_ok());
-        assert_eq!(authorize_profile("u_alice", "u_bob"), Err(AuthError::ProfileMismatch));
-        assert_eq!(authorize_profile("", "u_alice"), Err(AuthError::ProfileMismatch));
+        assert_eq!(
+            authorize_profile("u_alice", "u_bob"),
+            Err(AuthError::ProfileMismatch)
+        );
+        assert_eq!(
+            authorize_profile("", "u_alice"),
+            Err(AuthError::ProfileMismatch)
+        );
     }
 
     #[test]
@@ -570,28 +671,76 @@ mod tests {
         .expect("passkey credential");
         assert_eq!(cred.kind, "webauthn-passkey");
         store.add(cred).expect("add");
-        assert_eq!(store.credential_owner("credential-abc"), Some("u_alice".to_string()));
+        assert_eq!(
+            store.credential_owner("credential-abc"),
+            Some("u_alice".to_string())
+        );
         assert_eq!(store.credentials_for_profile("u_alice").len(), 1);
         assert!(store.credentials_for_profile("u_bob").is_empty());
         // The same credential id cannot be bound to a second profile.
-        let dupe = Credential::new_passkey("cred-row-2".into(), "u_bob".into(), "credential-abc".into(), "other-key".into(), vec![], "2026-12-30").unwrap();
+        let dupe = Credential::new_passkey(
+            "cred-row-2".into(),
+            "u_bob".into(),
+            "credential-abc".into(),
+            "other-key".into(),
+            vec![],
+            "2026-12-30",
+        )
+        .unwrap();
         assert_eq!(store.add(dupe), Err(AuthError::CredentialTaken));
         // Sign count must increase once non-zero (clone detection).
-        store.update_sign_count("credential-abc", 7, "2026-12-30T10:00:00Z").expect("first count");
-        assert_eq!(store.update_sign_count("credential-abc", 7, "2026-12-30T10:01:00Z"), Err(AuthError::SignCountRollback));
-        assert_eq!(store.update_sign_count("credential-abc", 3, "2026-12-30T10:01:00Z"), Err(AuthError::SignCountRollback));
-        store.update_sign_count("credential-abc", 8, "2026-12-30T10:02:00Z").expect("increased count");
-        assert_eq!(store.update_sign_count("missing", 1, "2026-12-30"), Err(AuthError::UnknownCredential));
+        store
+            .update_sign_count("credential-abc", 7, "2026-12-30T10:00:00Z")
+            .expect("first count");
+        assert_eq!(
+            store.update_sign_count("credential-abc", 7, "2026-12-30T10:01:00Z"),
+            Err(AuthError::SignCountRollback)
+        );
+        assert_eq!(
+            store.update_sign_count("credential-abc", 3, "2026-12-30T10:01:00Z"),
+            Err(AuthError::SignCountRollback)
+        );
+        store
+            .update_sign_count("credential-abc", 8, "2026-12-30T10:02:00Z")
+            .expect("increased count");
+        assert_eq!(
+            store.update_sign_count("missing", 1, "2026-12-30"),
+            Err(AuthError::UnknownCredential)
+        );
         // A password credential row coexists without a credential id.
-        store.add(Credential::password_credential("cred-row-3".into(), "u_alice".into(), "2026-12-30")).expect("password cred");
+        store
+            .add(Credential::password_credential(
+                "cred-row-3".into(),
+                "u_alice".into(),
+                "2026-12-30",
+            ))
+            .expect("password cred");
         assert_eq!(store.credentials_for_profile("u_alice").len(), 2);
     }
 
     #[test]
     fn email_normalization_rules() {
-        assert_eq!(normalize_email("  A.B@Example.co ").expect("ok"), "a.b@example.co");
-        for bad in ["", "no-at-sign", "a@b", "a@.com", "a b@c.com", "@c.com", "a@", "a@@c.com", "a@c."] {
-            assert_eq!(normalize_email(bad), Err(AuthError::InvalidEmail), "{}", bad);
+        assert_eq!(
+            normalize_email("  A.B@Example.co ").expect("ok"),
+            "a.b@example.co"
+        );
+        for bad in [
+            "",
+            "no-at-sign",
+            "a@b",
+            "a@.com",
+            "a b@c.com",
+            "@c.com",
+            "a@",
+            "a@@c.com",
+            "a@c.",
+        ] {
+            assert_eq!(
+                normalize_email(bad),
+                Err(AuthError::InvalidEmail),
+                "{}",
+                bad
+            );
         }
     }
 

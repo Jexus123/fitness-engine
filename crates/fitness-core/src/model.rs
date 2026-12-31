@@ -91,7 +91,11 @@ impl Muscle {
     pub fn is_lower_body(&self) -> bool {
         matches!(
             self,
-            Muscle::Quads | Muscle::Hamstrings | Muscle::Glutes | Muscle::Calves | Muscle::Adductors
+            Muscle::Quads
+                | Muscle::Hamstrings
+                | Muscle::Glutes
+                | Muscle::Calves
+                | Muscle::Adductors
         )
     }
 }
@@ -162,7 +166,12 @@ pub struct MediaRef {
 
 impl MediaRef {
     pub fn new(kind: impl Into<String>, url: impl Into<String>) -> Self {
-        MediaRef { kind: kind.into(), url: url.into(), width: None, label: None }
+        MediaRef {
+            kind: kind.into(),
+            url: url.into(),
+            width: None,
+            label: None,
+        }
     }
 }
 
@@ -294,6 +303,9 @@ pub struct Block {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
+    /// Optional on input: POST /api/sessions without an id gets a
+    /// server-generated one (v0.10 item 23).
+    #[serde(default)]
     pub id: String,
     pub title: String,
     /// YYYY-MM-DD
@@ -371,7 +383,12 @@ impl Session {
         for (bi, block) in self.blocks.iter().enumerate() {
             match block.mode {
                 ExecutionMode::Parallel | ExecutionMode::Circuit { .. } => {
-                    let max_sets = block.exercises.iter().map(|e| e.sets.len()).max().unwrap_or(0);
+                    let max_sets = block
+                        .exercises
+                        .iter()
+                        .map(|e| e.sets.len())
+                        .max()
+                        .unwrap_or(0);
                     for set_idx in 0..max_sets {
                         for (ei, ex) in block.exercises.iter().enumerate() {
                             if set_idx < ex.sets.len() {
@@ -431,8 +448,12 @@ impl Session {
 
     /// Delete one set. Returns false when the location does not exist.
     pub fn delete_set(&mut self, loc: SetLocation) -> bool {
-        let Some(block) = self.blocks.get_mut(loc.block) else { return false };
-        let Some(entry) = block.exercises.get_mut(loc.exercise) else { return false };
+        let Some(block) = self.blocks.get_mut(loc.block) else {
+            return false;
+        };
+        let Some(entry) = block.exercises.get_mut(loc.exercise) else {
+            return false;
+        };
         if loc.set >= entry.sets.len() {
             return false;
         }
@@ -442,8 +463,12 @@ impl Session {
 
     /// Copy one set onto another set's weight/reps (guided-mode "copy set").
     pub fn copy_set(&mut self, from: SetLocation, to: SetLocation) -> bool {
-        let Some(src) = self.get_set(from).cloned() else { return false };
-        let Some(dst) = self.get_set_mut(to) else { return false };
+        let Some(src) = self.get_set(from).cloned() else {
+            return false;
+        };
+        let Some(dst) = self.get_set_mut(to) else {
+            return false;
+        };
         dst.weight_kg = src.weight_kg;
         dst.reps = src.reps;
         dst.duration_sec = src.duration_sec;
@@ -568,15 +593,39 @@ mod tests {
         }
         let mut s = Session::new("s1", "Push", "2026-12-30");
         let b = s.add_block("Main", ExecutionMode::Sequential);
-        s.add_exercise(b, "bench-press", "Bench Press", vec![WorkoutSet::working(80.0, 8), WorkoutSet::working(80.0, 8)]);
+        s.add_exercise(
+            b,
+            "bench-press",
+            "Bench Press",
+            vec![WorkoutSet::working(80.0, 8), WorkoutSet::working(80.0, 8)],
+        );
         assert!(s.reschedule("2026-12-29"));
         assert_eq!(s.date, "2026-12-29");
         assert!(!s.reschedule("not-a-date"));
         assert_eq!(s.date, "2026-12-29");
-        assert!(s.copy_set(SetLocation { block: 0, exercise: 0, set: 0 }, SetLocation { block: 0, exercise: 0, set: 1 }));
-        assert!(s.delete_set(SetLocation { block: 0, exercise: 0, set: 1 }));
+        assert!(s.copy_set(
+            SetLocation {
+                block: 0,
+                exercise: 0,
+                set: 0
+            },
+            SetLocation {
+                block: 0,
+                exercise: 0,
+                set: 1
+            }
+        ));
+        assert!(s.delete_set(SetLocation {
+            block: 0,
+            exercise: 0,
+            set: 1
+        }));
         assert_eq!(s.blocks[0].exercises[0].sets.len(), 1);
-        assert!(!s.delete_set(SetLocation { block: 9, exercise: 0, set: 0 }));
+        assert!(!s.delete_set(SetLocation {
+            block: 9,
+            exercise: 0,
+            set: 0
+        }));
     }
 
     #[test]

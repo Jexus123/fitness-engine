@@ -39,7 +39,13 @@ pub struct SyncConflict {
 /// - changed differently on both sides is a conflict at that path.
 /// Objects merge recursively; deleted keys merge as deletions.
 pub fn merge_json(base: &Value, local: &Value, remote: &Value) -> Result<Value, Vec<String>> {
-    fn merge_at(base: &Value, local: &Value, remote: &Value, path: &str, conflicts: &mut Vec<String>) -> Value {
+    fn merge_at(
+        base: &Value,
+        local: &Value,
+        remote: &Value,
+        path: &str,
+        conflicts: &mut Vec<String>,
+    ) -> Value {
         if local == remote {
             return local.clone();
         }
@@ -49,7 +55,8 @@ pub fn merge_json(base: &Value, local: &Value, remote: &Value) -> Result<Value, 
         if base == remote {
             return local.clone();
         }
-        let (Value::Object(bm), Value::Object(lm), Value::Object(rm)) = (base, local, remote) else {
+        let (Value::Object(bm), Value::Object(lm), Value::Object(rm)) = (base, local, remote)
+        else {
             conflicts.push(path.to_string());
             return local.clone();
         };
@@ -133,7 +140,11 @@ pub fn merge_docs(local: SyncDoc, remote: SyncDoc) -> Result<SyncDoc, SyncConfli
 /// Field-level merge of two revisions against their common base.
 /// The result carries the higher revision (bump it before storing if you
 /// want the merged document to win over both parents on the next sync).
-pub fn merge_field_level(base: &SyncDoc, local: SyncDoc, remote: SyncDoc) -> Result<SyncDoc, SyncConflict> {
+pub fn merge_field_level(
+    base: &SyncDoc,
+    local: SyncDoc,
+    remote: SyncDoc,
+) -> Result<SyncDoc, SyncConflict> {
     if local.id != remote.id || local.id != base.id || local.profile_id != remote.profile_id {
         return Err(SyncConflict {
             reason: "documents belong to different ids or profiles".to_string(),
@@ -143,7 +154,11 @@ pub fn merge_field_level(base: &SyncDoc, local: SyncDoc, remote: SyncDoc) -> Res
     }
     // A side that deleted the doc wins only from a strictly higher revision.
     if local.deleted != remote.deleted {
-        let (winner, loser) = if local.deleted { (&local, &remote) } else { (&remote, &local) };
+        let (winner, loser) = if local.deleted {
+            (&local, &remote)
+        } else {
+            (&remote, &local)
+        };
         if winner.revision > loser.revision {
             return Ok(winner.clone());
         }
@@ -160,7 +175,11 @@ pub fn merge_field_level(base: &SyncDoc, local: SyncDoc, remote: SyncDoc) -> Res
     let deleted_flag = local.deleted;
     match merge_json(&base.payload, &local.payload, &remote.payload) {
         Ok(payload) => {
-            let mut merged = if local.revision >= remote.revision { local } else { remote };
+            let mut merged = if local.revision >= remote.revision {
+                local
+            } else {
+                remote
+            };
             merged.payload = payload;
             merged.deleted = deleted_flag;
             Ok(merged)
@@ -220,9 +239,21 @@ mod tests {
 
     #[test]
     fn field_level_merge_and_conflicts() {
-        let base = doc(1, false, json!({"a": 1, "b": 2, "c": 3, "nested": {"x": 1, "y": 2}}));
-        let local = doc(2, false, json!({"a": 10, "b": 2, "c": 3, "nested": {"x": 9, "y": 2}}));
-        let remote = doc(2, false, json!({"a": 1, "b": 20, "nested": {"x": 1, "y": 8}}));
+        let base = doc(
+            1,
+            false,
+            json!({"a": 1, "b": 2, "c": 3, "nested": {"x": 1, "y": 2}}),
+        );
+        let local = doc(
+            2,
+            false,
+            json!({"a": 10, "b": 2, "c": 3, "nested": {"x": 9, "y": 2}}),
+        );
+        let remote = doc(
+            2,
+            false,
+            json!({"a": 1, "b": 20, "nested": {"x": 1, "y": 8}}),
+        );
         let merged = merge_field_level(&base, local, remote).expect("merge");
         assert_eq!(merged.payload["a"], 10); // local change
         assert_eq!(merged.payload["b"], 20); // remote change
@@ -268,7 +299,11 @@ mod tests {
         let edit = doc(2, false, json!({"a": 5}));
         assert!(merge_field_level(&base, del.clone(), edit.clone()).is_err());
         let del3 = doc(3, true, json!({}));
-        assert!(merge_field_level(&base, del3, edit).expect("newer delete").deleted);
+        assert!(
+            merge_field_level(&base, del3, edit)
+                .expect("newer delete")
+                .deleted
+        );
     }
 
     #[test]

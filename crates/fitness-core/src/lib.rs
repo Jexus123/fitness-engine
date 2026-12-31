@@ -23,21 +23,23 @@ pub mod rings;
 pub mod routines;
 pub mod sync;
 pub mod xen_sensor;
+pub mod zones;
 
 pub use auth::{
     authenticate_account, authorize_profile, constant_time_eq, dummy_password_hash, hash_password,
-    hash_session_token, hex_decode, hex_encode, iterations_in_hash, new_profile_id, normalize_email,
-    pbkdf2_sha256, register_account, session_expiry, session_is_valid, session_token_from_entropy,
-    sha256_hex, validate_password, verify_password, AuthError, Credential, CredentialStore, UserAccount,
-    DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID, PASSWORD_MIN_LEN, SESSION_TTL_SECS,
+    hash_session_token, hex_decode, hex_encode, iterations_in_hash, new_profile_id,
+    normalize_email, pbkdf2_sha256, register_account, session_expiry, session_is_valid,
+    session_token_from_entropy, sha256_hex, validate_password, verify_password, AuthError,
+    Credential, CredentialStore, UserAccount, DEFAULT_PBKDF2_ITERATIONS, LEGACY_PROFILE_ID,
+    PASSWORD_MIN_LEN, SESSION_TTL_SECS,
 };
 pub use catalog::{
     apply_media_base, apply_media_base_to_exercise, exercise_media_urls, import_opengym_json,
     opengym_media_refs, search_catalog, seed_catalog,
 };
 pub use engine::{
-    all_landmarks, generate_plan, volume_landmarks, weekly_volume, Experience, GeneratedPlan,
-    Goal, GuidedSession, PlanRequest,
+    all_landmarks, generate_plan, volume_landmarks, weekly_volume, Experience, GeneratedPlan, Goal,
+    GuidedSession, PlanRequest,
 };
 pub use health::{
     add_days as health_add_days, all_days, all_kinds, apple_date_to_iso, canonical_activity_type,
@@ -49,16 +51,18 @@ pub use health::{
 };
 pub use import::parse_strong_hevy_csv;
 pub use model::{
-    date_to_day_number, date_weekday, day_number_to_date, Block, Equipment, Exercise,
-    ExerciseEntry, ExecutionMode, MediaRef, Muscle, Schedule, Session, SetKind, WorkoutSet,
+    date_to_day_number, date_weekday, day_number_to_date, Block, Equipment, ExecutionMode,
+    Exercise, ExerciseEntry, MediaRef, Muscle, Schedule, Session, SetKind, WorkoutSet,
 };
 pub use performance::{
     brzycki_1rm, detect_prs, epley_1rm, next_weight, plate_calculator, progression_advice,
     progression_jump, warmup_sets, ProgressionAdvice, ProgressionSystem, RestTimer,
+    ONE_RM_TOO_MANY_REPS_NOTE,
 };
 pub use rings::{
-    compute_rings, current_streak, evaluate_awards, kcal_estimate, trend_comparison, Award,
-    DayActivity, RingGoals, Rings, Trend,
+    active_kcal_estimate, compute_rings, current_streak, current_streak_as_of,
+    current_streak_scheduled_as_of, evaluate_awards, evaluate_awards_scheduled, kcal_estimate,
+    trend_comparison, Award, DayActivity, RingGoals, Rings, Trend, WeeklyRingGoals,
 };
 
 pub use progress::{
@@ -66,26 +70,35 @@ pub use progress::{
     structural_balance, year_heatmap, BodyWeightEntry, BodyWeightGoal, BodyWeightPoint,
     BodyWeightStats, HeatCell, MuscleMap, MuscleMapEntry, OneRmPoint, StructuralBalanceRow,
 };
-pub use routines::{routine_session, starter_routine, starter_routines, RoutineDay, StarterRoutine};
+pub use routines::{
+    routine_session, starter_routine, starter_routines, RoutineDay, StarterRoutine,
+};
 pub use sync::{
     generate_pairing_code, merge_docs, merge_field_level, merge_json, pairing_code_matches,
     SyncConflict, SyncDoc,
 };
 
 pub use insights::{
-    adherence, assessment_band, bp_protocol, build_insights, correlations, cycle_analysis, evaluate_goals,
+    adherence, assessment_band, bp_protocol, build_insights, correlations, cycle_analysis,
+    daniels_gilbert_cost_ml_kg_min, daniels_gilbert_pct, daniels_gilbert_time_min, evaluate_goals,
     glucose_tir, hearing_dose, lab_trends, longevity, mobility_trends, personal_baselines,
-    race_predictor, readiness, rule_insights, sleep_consistency, sleep_score_for, sleep_scores,
-    sleep_vitals, training_load, validate_assessment, validate_dose, validate_goal, validate_lab,
-    validate_medication, validate_sensor_record, Adherence, Baseline, BpProtocol, BodyCompTrend,
-    Correlation, Coverage, CycleAnalysis, GlucoseTir, GoalStatus, HealthGoal, HearingDose,
-    Insight, InsightsReport, LabResult, LabTrend, LongevityCategory, LongevityReport, Medication,
+    race_predictor, race_predictor_from_workouts, readiness, resting_hr_baseline, riegel_time_min,
+    rule_insights, sleep_consistency, sleep_score_for, sleep_scores, sleep_vitals, training_load,
+    training_load_with_context, validate_assessment, validate_dose, validate_goal, validate_lab,
+    validate_medication, validate_sensor_record, Adherence, Baseline, BodyCompTrend, BpProtocol,
+    Correlation, Coverage, CycleAnalysis, GlucoseTir, GoalStatus, HealthGoal, HearingDose, Insight,
+    InsightsReport, LabResult, LabTrend, LongevityCategory, LongevityReport, Medication,
     MedicationDose, MentalAssessment, MobilityTrend, OvulationEstimate, RacePrediction,
     RacePredictor, Readiness, ReadinessContributor, SensorRecord, SleepConsistency, SleepScore,
-    SleepVitals, TrainingLoad, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS,
+    SleepVitals, TrainingLoad, PHQ9_SAFETY_MESSAGE, SENSOR_PROVENANCES, SENSOR_RECORD_KINDS,
+};
+pub use zones::{
+    heart_rate_zones, hr_max_estimate, time_in_zones, zone_for_hr, HeartRateZone, HeartZones,
+    HrMaxFormula,
 };
 
 pub use xen_sensor::{
-    capability_report, make_health_sample, make_sensor_record, SensorCapability, XenCapabilityReport,
-    XenHalProbe, XenProvider, XenSampleRequest, XenSensorRequest, XEN_PROVIDERS,
+    capability_report, make_health_sample, make_sensor_record, SensorCapability,
+    XenCapabilityReport, XenHalProbe, XenProvider, XenSampleRequest, XenSensorRequest,
+    XEN_PROVIDERS,
 };

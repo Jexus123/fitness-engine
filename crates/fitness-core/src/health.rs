@@ -197,7 +197,17 @@ pub struct KindInfo {
     pub max: f64,
 }
 
-fn ki(kind: HealthKind, name: &str, unit: &str, agg: Aggregation, apple: Option<&str>, hc: Option<&str>, hw: Option<&str>, min: f64, max: f64) -> KindInfo {
+fn ki(
+    kind: HealthKind,
+    name: &str,
+    unit: &str,
+    agg: Aggregation,
+    apple: Option<&str>,
+    hc: Option<&str>,
+    hw: Option<&str>,
+    min: f64,
+    max: f64,
+) -> KindInfo {
     KindInfo {
         kind,
         name: name.to_string(),
@@ -238,7 +248,7 @@ impl HealthKind {
             SkinTemperature => "skin_temperature_c",
             SleepingWristTemperature => "sleeping_wrist_temperature_dev_c",
             AtrialFibrillationBurden => "afib_burden_percent",
-            BodyMass => "body_mass_kg" ,
+            BodyMass => "body_mass_kg",
             Height => "height_m",
             BodyMassIndex => "bmi",
             BodyFatPercent => "body_fat_percent",
@@ -302,96 +312,928 @@ impl HealthKind {
     }
 
     pub fn from_canonical(s: &str) -> Option<HealthKind> {
-        all_kinds().into_iter().find(|k| k.as_str() == s.trim().to_lowercase().replace(' ', "_"))
+        all_kinds()
+            .into_iter()
+            .find(|k| k.as_str() == s.trim().to_lowercase().replace(' ', "_"))
     }
 
     pub fn info(&self) -> KindInfo {
         use Aggregation::*;
         use HealthKind::*;
         match self {
-            Steps => ki(*self, "Steps", "count", Sum, Some("HKQuantityTypeIdentifierStepCount"), Some("StepsRecord"), Some("com.huawei.continuous.steps.delta"), 0.0, 1_000_000.0),
-            Distance => ki(*self, "Distance", "m", Sum, Some("HKQuantityTypeIdentifierDistanceWalkingRunning"), Some("DistanceRecord"), None, 0.0, 1_000_000.0),
-            ActiveEnergy => ki(*self, "Active energy", "kcal", Sum, Some("HKQuantityTypeIdentifierActiveEnergyBurned"), Some("ActiveCaloriesBurnedRecord"), Some("com.huawei.continuous.calories.expend"), 0.0, 100_000.0),
-            BasalEnergy => ki(*self, "Basal energy", "kcal", Sum, Some("HKQuantityTypeIdentifierBasalEnergyBurned"), Some("BasalMetabolicRateRecord"), None, 0.0, 100_000.0),
-            TotalEnergy => ki(*self, "Total energy", "kcal", Sum, None, Some("TotalCaloriesBurnedRecord"), None, 0.0, 100_000.0),
-            ExerciseTime => ki(*self, "Exercise time", "min", Sum, Some("HKQuantityTypeIdentifierAppleExerciseTime"), None, None, 0.0, 14400.0),
-            StandTime => ki(*self, "Stand time", "min", Sum, Some("HKQuantityTypeIdentifierAppleStandTime"), None, Some("com.huawei.continuous.activity.fragment"), 0.0, 14400.0),
-            FlightsClimbed => ki(*self, "Flights climbed", "count", Sum, Some("HKQuantityTypeIdentifierFlightsClimbed"), Some("FloorsClimbedRecord"), None, 0.0, 100_000.0),
-            PushCount => ki(*self, "Wheelchair pushes", "count", Sum, Some("HKQuantityTypeIdentifierPushCount"), Some("WheelchairPushesRecord"), None, 0.0, 1_000_000.0),
-            ElevationGained => ki(*self, "Elevation gained", "m", Sum, None, Some("ElevationGainedRecord"), None, 0.0, 1_000_000.0),
-            HeartRate => ki(*self, "Heart rate", "count/min", Average, Some("HKQuantityTypeIdentifierHeartRate"), Some("HeartRateRecord"), Some("com.huawei.instantaneous.heart_rate"), 20.0, 250.0),
-            RestingHeartRate => ki(*self, "Resting heart rate", "count/min", Latest, Some("HKQuantityTypeIdentifierRestingHeartRate"), Some("RestingHeartRateRecord"), Some("RESTING_HEART_RATE"), 20.0, 200.0),
-            HrvSdnn => ki(*self, "HRV (SDNN)", "ms", Average, Some("HKQuantityTypeIdentifierHeartRateVariabilitySDNN"), None, Some("HEART_RATE_VARIABILITY"), 0.0, 1000.0),
-            HrvRmssd => ki(*self, "HRV (RMSSD)", "ms", Average, None, Some("HeartRateVariabilityRmssdRecord"), Some("HEART_RATE_VARIABILITY"), 0.0, 1000.0),
-            HeartRateRecoveryOneMinute => ki(*self, "Heart-rate recovery (1 min)", "count/min", Average, Some("HKQuantityTypeIdentifierHeartRateRecoveryOneMinute"), None, None, 0.0, 100.0),
-            RespiratoryRate => ki(*self, "Respiratory rate", "breaths/min", Average, Some("HKQuantityTypeIdentifierRespiratoryRate"), Some("RespiratoryRateRecord"), None, 1.0, 80.0),
-            OxygenSaturation => ki(*self, "Blood oxygen saturation", "%", Average, Some("HKQuantityTypeIdentifierOxygenSaturation"), Some("OxygenSaturationRecord"), Some("BLOOD_OXYGEN_SATURATION"), 50.0, 100.0),
-            BloodPressure => ki(*self, "Blood pressure", "mmHg", Pair, Some("HKCorrelationTypeIdentifierBloodPressure"), Some("BloodPressureRecord"), Some("BLOOD_PRESSURE"), 20.0, 300.0),
-            BloodGlucose => ki(*self, "Blood glucose", "mmol/L", Average, Some("HKQuantityTypeIdentifierBloodGlucose"), Some("BloodGlucoseRecord"), Some("com.huawei.instantaneous.blood_glucose"), 0.5, 50.0),
-            BodyTemperature => ki(*self, "Body temperature", "degC", Average, Some("HKQuantityTypeIdentifierBodyTemperature"), Some("BodyTemperatureRecord"), Some("BODY_TEMPERATURE"), 30.0, 45.0),
-            SkinTemperature => ki(*self, "Skin temperature", "degC", Average, None, Some("SkinTemperatureRecord"), Some("SKIN_TEMPERATURE"), 20.0, 45.0),
-            SleepingWristTemperature => ki(*self, "Sleeping wrist temperature deviation", "degC", Average, Some("HKQuantityTypeIdentifierAppleSleepingWristTemperature"), None, None, -5.0, 5.0),
-            AtrialFibrillationBurden => ki(*self, "AFib burden", "%", Average, Some("HKQuantityTypeIdentifierAtrialFibrillationBurden"), None, None, 0.0, 100.0),
-            BodyMass => ki(*self, "Body mass", "kg", Latest, Some("HKQuantityTypeIdentifierBodyMass"), Some("WeightRecord"), Some("com.huawei.instantaneous.body_weight"), 1.0, 500.0),
-            Height => ki(*self, "Height", "m", Latest, Some("HKQuantityTypeIdentifierHeight"), Some("HeightRecord"), Some("HEIGHT"), 0.2, 3.0),
-            BodyMassIndex => ki(*self, "Body mass index", "kg/m2", Latest, Some("HKQuantityTypeIdentifierBodyMassIndex"), None, None, 5.0, 100.0),
-            BodyFatPercent => ki(*self, "Body fat", "%", Latest, Some("HKQuantityTypeIdentifierBodyFatPercentage"), Some("BodyFatRecord"), None, 0.0, 75.0),
-            LeanBodyMass => ki(*self, "Lean body mass", "kg", Latest, Some("HKQuantityTypeIdentifierLeanBodyMass"), Some("LeanBodyMassRecord"), None, 1.0, 500.0),
-            BodyWaterMass => ki(*self, "Body water mass", "kg", Latest, None, Some("BodyWaterMassRecord"), None, 1.0, 500.0),
-            BoneMass => ki(*self, "Bone mass", "kg", Latest, None, Some("BoneMassRecord"), None, 0.1, 50.0),
-            WaistCircumference => ki(*self, "Waist circumference", "m", Latest, Some("HKQuantityTypeIdentifierWaistCircumference"), None, None, 0.2, 3.0),
-            Vo2Max => ki(*self, "VO2 max", "mL/(kg*min)", Latest, Some("HKQuantityTypeIdentifierVO2Max"), Some("Vo2MaxRecord"), None, 5.0, 100.0),
-            WalkingSpeed => ki(*self, "Walking speed", "m/s", Average, Some("HKQuantityTypeIdentifierWalkingSpeed"), None, None, 0.0, 10.0),
-            WalkingStepLength => ki(*self, "Walking step length", "m", Average, Some("HKQuantityTypeIdentifierWalkingStepLength"), None, None, 0.0, 3.0),
-            WalkingAsymmetryPercent => ki(*self, "Walking asymmetry", "%", Average, Some("HKQuantityTypeIdentifierWalkingAsymmetryPercentage"), None, None, 0.0, 100.0),
-            WalkingDoubleSupportPercent => ki(*self, "Walking double support", "%", Average, Some("HKQuantityTypeIdentifierWalkingDoubleSupportPercentage"), None, None, 0.0, 100.0),
-            WalkingSteadiness => ki(*self, "Walking steadiness", "1", Average, Some("HKQuantityTypeIdentifierAppleWalkingSteadiness"), None, None, 0.0, 1.0),
-            SixMinuteWalkDistance => ki(*self, "Six-minute walk distance", "m", Latest, Some("HKQuantityTypeIdentifierSixMinuteWalkTestDistance"), None, None, 0.0, 2000.0),
-            StairAscentSpeed => ki(*self, "Stair ascent speed", "m/s", Average, Some("HKQuantityTypeIdentifierStairAscentSpeed"), None, None, 0.0, 5.0),
-            StairDescentSpeed => ki(*self, "Stair descent speed", "m/s", Average, Some("HKQuantityTypeIdentifierStairDescentSpeed"), None, None, 0.0, 5.0),
-            RunningSpeed => ki(*self, "Running speed", "m/s", Average, Some("HKQuantityTypeIdentifierRunningSpeed"), Some("SpeedRecord"), None, 0.0, 15.0),
-            RunningPower => ki(*self, "Running power", "W", Average, Some("HKQuantityTypeIdentifierRunningPower"), Some("PowerRecord"), None, 0.0, 2000.0),
-            RunningCadence => ki(*self, "Running cadence", "count/min", Average, Some("HKQuantityTypeIdentifierRunningCadence" ), None, None, 0.0, 300.0),
-            RunningStrideLength => ki(*self, "Running stride length", "m", Average, Some("HKQuantityTypeIdentifierRunningStrideLength"), None, None, 0.0, 4.0),
-            RunningGroundContactTime => ki(*self, "Running ground contact time", "s", Average, Some("HKQuantityTypeIdentifierRunningGroundContactTime"), None, None, 0.0, 1.0),
-            RunningVerticalOscillation => ki(*self, "Running vertical oscillation", "m", Average, Some("HKQuantityTypeIdentifierRunningVerticalOscillation"), None, None, 0.0, 0.5),
-            CyclingPower => ki(*self, "Cycling power", "W", Average, Some("HKQuantityTypeIdentifierCyclingPower"), Some("PowerRecord"), None, 0.0, 3000.0),
-            CyclingCadence => ki(*self, "Cycling cadence", "rpm", Average, Some("HKQuantityTypeIdentifierCyclingCadence"), Some("CyclingPedalingCadenceRecord"), None, 0.0, 200.0),
-            CyclingSpeed => ki(*self, "Cycling speed", "m/s", Average, Some("HKQuantityTypeIdentifierCyclingSpeed"), Some("SpeedRecord"), None, 0.0, 40.0),
-            CyclingFunctionalThresholdPower => ki(*self, "Cycling FTP", "W", Latest, Some("HKQuantityTypeIdentifierCyclingFunctionalThresholdPower"), None, None, 0.0, 1000.0),
-            Power => ki(*self, "Power", "W", Average, None, Some("PowerRecord"), None, 0.0, 5000.0),
-            Speed => ki(*self, "Speed", "m/s", Average, None, Some("SpeedRecord"), None, 0.0, 100.0),
-            SwimmingStrokeCount => ki(*self, "Swimming strokes", "count", Sum, Some("HKQuantityTypeIdentifierSwimmingStrokeCount"), None, None, 0.0, 1_000_000.0),
-            MindfulMinutes => ki(*self, "Mindful minutes", "min", Sum, Some("HKCategoryTypeIdentifierMindfulSession"), Some("MindfulnessSessionRecord"), None, 0.0, 14400.0),
-            Hydration => ki(*self, "Hydration", "mL", Sum, None, Some("HydrationRecord"), None, 0.0, 100_000.0),
-            EnvironmentalAudioExposure => ki(*self, "Environmental audio exposure", "dB", Average, Some("HKQuantityTypeIdentifierEnvironmentalAudioExposure"), None, None, 0.0, 140.0),
-            HeadphoneAudioExposure => ki(*self, "Headphone audio exposure", "dB", Average, Some("HKQuantityTypeIdentifierHeadphoneAudioExposure"), None, None, 0.0, 140.0),
-            Electrocardiogram => ki(*self, "ECG average heart rate", "count/min", Latest, None, None, None, 20.0, 250.0),
-            DietaryEnergy => ki(*self, "Dietary energy", "kcal", Sum, Some("HKQuantityTypeIdentifierDietaryEnergyConsumed"), Some("NutritionRecord"), None, 0.0, 100_000.0),
-            DietaryProtein => ki(*self, "Protein", "g", Sum, Some("HKQuantityTypeIdentifierDietaryProtein"), Some("NutritionRecord"), None, 0.0, 2000.0),
-            DietaryCarbohydrates => ki(*self, "Carbohydrates", "g", Sum, Some("HKQuantityTypeIdentifierDietaryCarbohydrates"), Some("NutritionRecord"), None, 0.0, 2000.0),
-            DietaryFat => ki(*self, "Fat (total)", "g", Sum, Some("HKQuantityTypeIdentifierDietaryFatTotal"), Some("NutritionRecord"), None, 0.0, 2000.0),
-            DietaryFiber => ki(*self, "Fiber", "g", Sum, Some("HKQuantityTypeIdentifierDietaryFiber"), Some("NutritionRecord"), None, 0.0, 2000.0),
-            DietarySugar => ki(*self, "Sugar", "g", Sum, Some("HKQuantityTypeIdentifierDietarySugar"), Some("NutritionRecord"), None, 0.0, 2000.0),
-            DietarySodium => ki(*self, "Sodium", "mg", Sum, Some("HKQuantityTypeIdentifierDietarySodium"), Some("NutritionRecord"), None, 0.0, 100_000.0),
-            DietaryCaffeine => ki(*self, "Caffeine", "mg", Sum, Some("HKQuantityTypeIdentifierDietaryCaffeine"), Some("NutritionRecord"), None, 0.0, 10_000.0),
-            DietaryCalcium => ki(*self, "Calcium", "mg", Sum, Some("HKQuantityTypeIdentifierDietaryCalcium"), Some("NutritionRecord"), None, 0.0, 10_000.0),
-            DietaryIron => ki(*self, "Iron", "mg", Sum, Some("HKQuantityTypeIdentifierDietaryIron"), Some("NutritionRecord"), None, 0.0, 1000.0),
-            DietaryPotassium => ki(*self, "Potassium", "mg", Sum, Some("HKQuantityTypeIdentifierDietaryPotassium"), Some("NutritionRecord"), None, 0.0, 100_000.0),
-            DietaryVitaminC => ki(*self, "Vitamin C", "mg", Sum, Some("HKQuantityTypeIdentifierDietaryVitaminC"), Some("NutritionRecord"), None, 0.0, 10_000.0),
-            MenstruationFlow => ki(*self, "Menstruation flow (1=spotting..4=heavy)", "code", Latest, Some("HKCategoryTypeIdentifierMenstrualFlow"), Some("MenstruationFlowRecord"), None, 1.0, 4.0),
-            OvulationTest => ki(*self, "Ovulation test (0=negative,1=positive)", "code", Latest, Some("HKCategoryTypeIdentifierOvulationTestResult"), Some("OvulationTestRecord"), None, 0.0, 1.0),
-            Stress => ki(*self, "Stress score (1-99)", "score", Average, None, None, Some("STRESS"), 1.0, 99.0),
-            StateOfMind => ki(*self, "State of mind valence (-1..1; label in note)", "1", Average, Some("HKCategoryTypeIdentifierStateOfMind"), None, Some("EMOTION"), -1.0, 1.0),
-            BasalBodyTemperature => ki(*self, "Basal body temperature", "degC", Average, None, Some("BasalBodyTemperatureRecord"), None, 30.0, 45.0),
-            CervicalMucus => ki(*self, "Cervical mucus (1=dry..4=clear)", "code", Latest, Some("HKCategoryTypeIdentifierCervicalMucusQuality"), Some("CervicalMucusRecord"), None, 1.0, 4.0),
-            SexualActivity => ki(*self, "Sexual activity (0/1)", "code", Latest, Some("HKCategoryTypeIdentifierSexualActivity"), Some("SexualActivityRecord"), None, 0.0, 1.0),
-            Contraception => ki(*self, "Contraception code", "code", Latest, None, None, None, 0.0, 10.0),
-            PregnancyTest => ki(*self, "Pregnancy test (0=negative,1=positive,2=not taken)", "code", Latest, None, Some("PregnancyTestRecord"), None, 0.0, 2.0),
-            ProgesteroneTest => ki(*self, "Progesterone test (0=negative,1=positive)", "code", Latest, None, None, None, 0.0, 1.0),
-            Lactation => ki(*self, "Lactation (0/1)", "code", Latest, None, None, None, 0.0, 1.0),
-            Perimenopause => ki(*self, "Perimenopause state (0/1)", "code", Latest, None, None, None, 0.0, 1.0),
-            Menopause => ki(*self, "Menopause state (0/1)", "code", Latest, None, None, None, 0.0, 1.0),
+            Steps => ki(
+                *self,
+                "Steps",
+                "count",
+                Sum,
+                Some("HKQuantityTypeIdentifierStepCount"),
+                Some("StepsRecord"),
+                Some("com.huawei.continuous.steps.delta"),
+                0.0,
+                1_000_000.0,
+            ),
+            Distance => ki(
+                *self,
+                "Distance",
+                "m",
+                Sum,
+                Some("HKQuantityTypeIdentifierDistanceWalkingRunning"),
+                Some("DistanceRecord"),
+                None,
+                0.0,
+                1_000_000.0,
+            ),
+            ActiveEnergy => ki(
+                *self,
+                "Active energy",
+                "kcal",
+                Sum,
+                Some("HKQuantityTypeIdentifierActiveEnergyBurned"),
+                Some("ActiveCaloriesBurnedRecord"),
+                Some("com.huawei.continuous.calories.expend"),
+                0.0,
+                100_000.0,
+            ),
+            BasalEnergy => ki(
+                *self,
+                "Basal energy",
+                "kcal",
+                Sum,
+                Some("HKQuantityTypeIdentifierBasalEnergyBurned"),
+                Some("BasalMetabolicRateRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            TotalEnergy => ki(
+                *self,
+                "Total energy",
+                "kcal",
+                Sum,
+                None,
+                Some("TotalCaloriesBurnedRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            ExerciseTime => ki(
+                *self,
+                "Exercise time",
+                "min",
+                Sum,
+                Some("HKQuantityTypeIdentifierAppleExerciseTime"),
+                None,
+                None,
+                0.0,
+                14400.0,
+            ),
+            StandTime => ki(
+                *self,
+                "Stand time",
+                "min",
+                Sum,
+                Some("HKQuantityTypeIdentifierAppleStandTime"),
+                None,
+                Some("com.huawei.continuous.activity.fragment"),
+                0.0,
+                14400.0,
+            ),
+            FlightsClimbed => ki(
+                *self,
+                "Flights climbed",
+                "count",
+                Sum,
+                Some("HKQuantityTypeIdentifierFlightsClimbed"),
+                Some("FloorsClimbedRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            PushCount => ki(
+                *self,
+                "Wheelchair pushes",
+                "count",
+                Sum,
+                Some("HKQuantityTypeIdentifierPushCount"),
+                Some("WheelchairPushesRecord"),
+                None,
+                0.0,
+                1_000_000.0,
+            ),
+            ElevationGained => ki(
+                *self,
+                "Elevation gained",
+                "m",
+                Sum,
+                None,
+                Some("ElevationGainedRecord"),
+                None,
+                0.0,
+                1_000_000.0,
+            ),
+            HeartRate => ki(
+                *self,
+                "Heart rate",
+                "count/min",
+                Average,
+                Some("HKQuantityTypeIdentifierHeartRate"),
+                Some("HeartRateRecord"),
+                Some("com.huawei.instantaneous.heart_rate"),
+                20.0,
+                250.0,
+            ),
+            RestingHeartRate => ki(
+                *self,
+                "Resting heart rate",
+                "count/min",
+                Latest,
+                Some("HKQuantityTypeIdentifierRestingHeartRate"),
+                Some("RestingHeartRateRecord"),
+                Some("RESTING_HEART_RATE"),
+                20.0,
+                200.0,
+            ),
+            HrvSdnn => ki(
+                *self,
+                "HRV (SDNN)",
+                "ms",
+                Average,
+                Some("HKQuantityTypeIdentifierHeartRateVariabilitySDNN"),
+                None,
+                Some("HEART_RATE_VARIABILITY"),
+                0.0,
+                1000.0,
+            ),
+            HrvRmssd => ki(
+                *self,
+                "HRV (RMSSD)",
+                "ms",
+                Average,
+                None,
+                Some("HeartRateVariabilityRmssdRecord"),
+                Some("HEART_RATE_VARIABILITY"),
+                0.0,
+                1000.0,
+            ),
+            HeartRateRecoveryOneMinute => ki(
+                *self,
+                "Heart-rate recovery (1 min)",
+                "count/min",
+                Average,
+                Some("HKQuantityTypeIdentifierHeartRateRecoveryOneMinute"),
+                None,
+                None,
+                0.0,
+                100.0,
+            ),
+            RespiratoryRate => ki(
+                *self,
+                "Respiratory rate",
+                "breaths/min",
+                Average,
+                Some("HKQuantityTypeIdentifierRespiratoryRate"),
+                Some("RespiratoryRateRecord"),
+                None,
+                1.0,
+                80.0,
+            ),
+            OxygenSaturation => ki(
+                *self,
+                "Blood oxygen saturation",
+                "%",
+                Average,
+                Some("HKQuantityTypeIdentifierOxygenSaturation"),
+                Some("OxygenSaturationRecord"),
+                Some("BLOOD_OXYGEN_SATURATION"),
+                50.0,
+                100.0,
+            ),
+            BloodPressure => ki(
+                *self,
+                "Blood pressure",
+                "mmHg",
+                Pair,
+                Some("HKCorrelationTypeIdentifierBloodPressure"),
+                Some("BloodPressureRecord"),
+                Some("BLOOD_PRESSURE"),
+                20.0,
+                300.0,
+            ),
+            BloodGlucose => ki(
+                *self,
+                "Blood glucose",
+                "mmol/L",
+                Average,
+                Some("HKQuantityTypeIdentifierBloodGlucose"),
+                Some("BloodGlucoseRecord"),
+                Some("com.huawei.instantaneous.blood_glucose"),
+                0.5,
+                50.0,
+            ),
+            BodyTemperature => ki(
+                *self,
+                "Body temperature",
+                "degC",
+                Average,
+                Some("HKQuantityTypeIdentifierBodyTemperature"),
+                Some("BodyTemperatureRecord"),
+                Some("BODY_TEMPERATURE"),
+                30.0,
+                45.0,
+            ),
+            SkinTemperature => ki(
+                *self,
+                "Skin temperature",
+                "degC",
+                Average,
+                None,
+                Some("SkinTemperatureRecord"),
+                Some("SKIN_TEMPERATURE"),
+                20.0,
+                45.0,
+            ),
+            SleepingWristTemperature => ki(
+                *self,
+                "Sleeping wrist temperature deviation",
+                "degC",
+                Average,
+                Some("HKQuantityTypeIdentifierAppleSleepingWristTemperature"),
+                None,
+                None,
+                -5.0,
+                5.0,
+            ),
+            AtrialFibrillationBurden => ki(
+                *self,
+                "AFib burden",
+                "%",
+                Average,
+                Some("HKQuantityTypeIdentifierAtrialFibrillationBurden"),
+                None,
+                None,
+                0.0,
+                100.0,
+            ),
+            BodyMass => ki(
+                *self,
+                "Body mass",
+                "kg",
+                Latest,
+                Some("HKQuantityTypeIdentifierBodyMass"),
+                Some("WeightRecord"),
+                Some("com.huawei.instantaneous.body_weight"),
+                1.0,
+                500.0,
+            ),
+            Height => ki(
+                *self,
+                "Height",
+                "m",
+                Latest,
+                Some("HKQuantityTypeIdentifierHeight"),
+                Some("HeightRecord"),
+                Some("HEIGHT"),
+                0.2,
+                3.0,
+            ),
+            BodyMassIndex => ki(
+                *self,
+                "Body mass index",
+                "kg/m2",
+                Latest,
+                Some("HKQuantityTypeIdentifierBodyMassIndex"),
+                None,
+                None,
+                5.0,
+                100.0,
+            ),
+            BodyFatPercent => ki(
+                *self,
+                "Body fat",
+                "%",
+                Latest,
+                Some("HKQuantityTypeIdentifierBodyFatPercentage"),
+                Some("BodyFatRecord"),
+                None,
+                0.0,
+                75.0,
+            ),
+            LeanBodyMass => ki(
+                *self,
+                "Lean body mass",
+                "kg",
+                Latest,
+                Some("HKQuantityTypeIdentifierLeanBodyMass"),
+                Some("LeanBodyMassRecord"),
+                None,
+                1.0,
+                500.0,
+            ),
+            BodyWaterMass => ki(
+                *self,
+                "Body water mass",
+                "kg",
+                Latest,
+                None,
+                Some("BodyWaterMassRecord"),
+                None,
+                1.0,
+                500.0,
+            ),
+            BoneMass => ki(
+                *self,
+                "Bone mass",
+                "kg",
+                Latest,
+                None,
+                Some("BoneMassRecord"),
+                None,
+                0.1,
+                50.0,
+            ),
+            WaistCircumference => ki(
+                *self,
+                "Waist circumference",
+                "m",
+                Latest,
+                Some("HKQuantityTypeIdentifierWaistCircumference"),
+                None,
+                None,
+                0.2,
+                3.0,
+            ),
+            Vo2Max => ki(
+                *self,
+                "VO2 max",
+                "mL/(kg*min)",
+                Latest,
+                Some("HKQuantityTypeIdentifierVO2Max"),
+                Some("Vo2MaxRecord"),
+                None,
+                5.0,
+                100.0,
+            ),
+            WalkingSpeed => ki(
+                *self,
+                "Walking speed",
+                "m/s",
+                Average,
+                Some("HKQuantityTypeIdentifierWalkingSpeed"),
+                None,
+                None,
+                0.0,
+                10.0,
+            ),
+            WalkingStepLength => ki(
+                *self,
+                "Walking step length",
+                "m",
+                Average,
+                Some("HKQuantityTypeIdentifierWalkingStepLength"),
+                None,
+                None,
+                0.0,
+                3.0,
+            ),
+            WalkingAsymmetryPercent => ki(
+                *self,
+                "Walking asymmetry",
+                "%",
+                Average,
+                Some("HKQuantityTypeIdentifierWalkingAsymmetryPercentage"),
+                None,
+                None,
+                0.0,
+                100.0,
+            ),
+            WalkingDoubleSupportPercent => ki(
+                *self,
+                "Walking double support",
+                "%",
+                Average,
+                Some("HKQuantityTypeIdentifierWalkingDoubleSupportPercentage"),
+                None,
+                None,
+                0.0,
+                100.0,
+            ),
+            WalkingSteadiness => ki(
+                *self,
+                "Walking steadiness",
+                "1",
+                Average,
+                Some("HKQuantityTypeIdentifierAppleWalkingSteadiness"),
+                None,
+                None,
+                0.0,
+                1.0,
+            ),
+            SixMinuteWalkDistance => ki(
+                *self,
+                "Six-minute walk distance",
+                "m",
+                Latest,
+                Some("HKQuantityTypeIdentifierSixMinuteWalkTestDistance"),
+                None,
+                None,
+                0.0,
+                2000.0,
+            ),
+            StairAscentSpeed => ki(
+                *self,
+                "Stair ascent speed",
+                "m/s",
+                Average,
+                Some("HKQuantityTypeIdentifierStairAscentSpeed"),
+                None,
+                None,
+                0.0,
+                5.0,
+            ),
+            StairDescentSpeed => ki(
+                *self,
+                "Stair descent speed",
+                "m/s",
+                Average,
+                Some("HKQuantityTypeIdentifierStairDescentSpeed"),
+                None,
+                None,
+                0.0,
+                5.0,
+            ),
+            RunningSpeed => ki(
+                *self,
+                "Running speed",
+                "m/s",
+                Average,
+                Some("HKQuantityTypeIdentifierRunningSpeed"),
+                Some("SpeedRecord"),
+                None,
+                0.0,
+                15.0,
+            ),
+            RunningPower => ki(
+                *self,
+                "Running power",
+                "W",
+                Average,
+                Some("HKQuantityTypeIdentifierRunningPower"),
+                Some("PowerRecord"),
+                None,
+                0.0,
+                2000.0,
+            ),
+            RunningCadence => ki(
+                *self,
+                "Running cadence",
+                "count/min",
+                Average,
+                Some("HKQuantityTypeIdentifierRunningCadence"),
+                None,
+                None,
+                0.0,
+                300.0,
+            ),
+            RunningStrideLength => ki(
+                *self,
+                "Running stride length",
+                "m",
+                Average,
+                Some("HKQuantityTypeIdentifierRunningStrideLength"),
+                None,
+                None,
+                0.0,
+                4.0,
+            ),
+            RunningGroundContactTime => ki(
+                *self,
+                "Running ground contact time",
+                "s",
+                Average,
+                Some("HKQuantityTypeIdentifierRunningGroundContactTime"),
+                None,
+                None,
+                0.0,
+                1.0,
+            ),
+            RunningVerticalOscillation => ki(
+                *self,
+                "Running vertical oscillation",
+                "m",
+                Average,
+                Some("HKQuantityTypeIdentifierRunningVerticalOscillation"),
+                None,
+                None,
+                0.0,
+                0.5,
+            ),
+            CyclingPower => ki(
+                *self,
+                "Cycling power",
+                "W",
+                Average,
+                Some("HKQuantityTypeIdentifierCyclingPower"),
+                Some("PowerRecord"),
+                None,
+                0.0,
+                3000.0,
+            ),
+            CyclingCadence => ki(
+                *self,
+                "Cycling cadence",
+                "rpm",
+                Average,
+                Some("HKQuantityTypeIdentifierCyclingCadence"),
+                Some("CyclingPedalingCadenceRecord"),
+                None,
+                0.0,
+                200.0,
+            ),
+            CyclingSpeed => ki(
+                *self,
+                "Cycling speed",
+                "m/s",
+                Average,
+                Some("HKQuantityTypeIdentifierCyclingSpeed"),
+                Some("SpeedRecord"),
+                None,
+                0.0,
+                40.0,
+            ),
+            CyclingFunctionalThresholdPower => ki(
+                *self,
+                "Cycling FTP",
+                "W",
+                Latest,
+                Some("HKQuantityTypeIdentifierCyclingFunctionalThresholdPower"),
+                None,
+                None,
+                0.0,
+                1000.0,
+            ),
+            Power => ki(
+                *self,
+                "Power",
+                "W",
+                Average,
+                None,
+                Some("PowerRecord"),
+                None,
+                0.0,
+                5000.0,
+            ),
+            Speed => ki(
+                *self,
+                "Speed",
+                "m/s",
+                Average,
+                None,
+                Some("SpeedRecord"),
+                None,
+                0.0,
+                100.0,
+            ),
+            SwimmingStrokeCount => ki(
+                *self,
+                "Swimming strokes",
+                "count",
+                Sum,
+                Some("HKQuantityTypeIdentifierSwimmingStrokeCount"),
+                None,
+                None,
+                0.0,
+                1_000_000.0,
+            ),
+            MindfulMinutes => ki(
+                *self,
+                "Mindful minutes",
+                "min",
+                Sum,
+                Some("HKCategoryTypeIdentifierMindfulSession"),
+                Some("MindfulnessSessionRecord"),
+                None,
+                0.0,
+                14400.0,
+            ),
+            Hydration => ki(
+                *self,
+                "Hydration",
+                "mL",
+                Sum,
+                None,
+                Some("HydrationRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            EnvironmentalAudioExposure => ki(
+                *self,
+                "Environmental audio exposure",
+                "dB",
+                Average,
+                Some("HKQuantityTypeIdentifierEnvironmentalAudioExposure"),
+                None,
+                None,
+                0.0,
+                140.0,
+            ),
+            HeadphoneAudioExposure => ki(
+                *self,
+                "Headphone audio exposure",
+                "dB",
+                Average,
+                Some("HKQuantityTypeIdentifierHeadphoneAudioExposure"),
+                None,
+                None,
+                0.0,
+                140.0,
+            ),
+            Electrocardiogram => ki(
+                *self,
+                "ECG average heart rate",
+                "count/min",
+                Latest,
+                None,
+                None,
+                None,
+                20.0,
+                250.0,
+            ),
+            DietaryEnergy => ki(
+                *self,
+                "Dietary energy",
+                "kcal",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryEnergyConsumed"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            DietaryProtein => ki(
+                *self,
+                "Protein",
+                "g",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryProtein"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                2000.0,
+            ),
+            DietaryCarbohydrates => ki(
+                *self,
+                "Carbohydrates",
+                "g",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryCarbohydrates"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                2000.0,
+            ),
+            DietaryFat => ki(
+                *self,
+                "Fat (total)",
+                "g",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryFatTotal"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                2000.0,
+            ),
+            DietaryFiber => ki(
+                *self,
+                "Fiber",
+                "g",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryFiber"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                2000.0,
+            ),
+            DietarySugar => ki(
+                *self,
+                "Sugar",
+                "g",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietarySugar"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                2000.0,
+            ),
+            DietarySodium => ki(
+                *self,
+                "Sodium",
+                "mg",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietarySodium"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            DietaryCaffeine => ki(
+                *self,
+                "Caffeine",
+                "mg",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryCaffeine"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                10_000.0,
+            ),
+            DietaryCalcium => ki(
+                *self,
+                "Calcium",
+                "mg",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryCalcium"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                10_000.0,
+            ),
+            DietaryIron => ki(
+                *self,
+                "Iron",
+                "mg",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryIron"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                1000.0,
+            ),
+            DietaryPotassium => ki(
+                *self,
+                "Potassium",
+                "mg",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryPotassium"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                100_000.0,
+            ),
+            DietaryVitaminC => ki(
+                *self,
+                "Vitamin C",
+                "mg",
+                Sum,
+                Some("HKQuantityTypeIdentifierDietaryVitaminC"),
+                Some("NutritionRecord"),
+                None,
+                0.0,
+                10_000.0,
+            ),
+            MenstruationFlow => ki(
+                *self,
+                "Menstruation flow (1=spotting..4=heavy)",
+                "code",
+                Latest,
+                Some("HKCategoryTypeIdentifierMenstrualFlow"),
+                Some("MenstruationFlowRecord"),
+                None,
+                1.0,
+                4.0,
+            ),
+            OvulationTest => ki(
+                *self,
+                "Ovulation test (0=negative,1=positive)",
+                "code",
+                Latest,
+                Some("HKCategoryTypeIdentifierOvulationTestResult"),
+                Some("OvulationTestRecord"),
+                None,
+                0.0,
+                1.0,
+            ),
+            Stress => ki(
+                *self,
+                "Stress score (1-99)",
+                "score",
+                Average,
+                None,
+                None,
+                Some("STRESS"),
+                1.0,
+                99.0,
+            ),
+            StateOfMind => ki(
+                *self,
+                "State of mind valence (-1..1; label in note)",
+                "1",
+                Average,
+                Some("HKCategoryTypeIdentifierStateOfMind"),
+                None,
+                Some("EMOTION"),
+                -1.0,
+                1.0,
+            ),
+            BasalBodyTemperature => ki(
+                *self,
+                "Basal body temperature",
+                "degC",
+                Average,
+                None,
+                Some("BasalBodyTemperatureRecord"),
+                None,
+                30.0,
+                45.0,
+            ),
+            CervicalMucus => ki(
+                *self,
+                "Cervical mucus (1=dry..4=clear)",
+                "code",
+                Latest,
+                Some("HKCategoryTypeIdentifierCervicalMucusQuality"),
+                Some("CervicalMucusRecord"),
+                None,
+                1.0,
+                4.0,
+            ),
+            SexualActivity => ki(
+                *self,
+                "Sexual activity (0/1)",
+                "code",
+                Latest,
+                Some("HKCategoryTypeIdentifierSexualActivity"),
+                Some("SexualActivityRecord"),
+                None,
+                0.0,
+                1.0,
+            ),
+            Contraception => ki(
+                *self,
+                "Contraception code",
+                "code",
+                Latest,
+                None,
+                None,
+                None,
+                0.0,
+                10.0,
+            ),
+            PregnancyTest => ki(
+                *self,
+                "Pregnancy test (0=negative,1=positive,2=not taken)",
+                "code",
+                Latest,
+                None,
+                Some("PregnancyTestRecord"),
+                None,
+                0.0,
+                2.0,
+            ),
+            ProgesteroneTest => ki(
+                *self,
+                "Progesterone test (0=negative,1=positive)",
+                "code",
+                Latest,
+                None,
+                None,
+                None,
+                0.0,
+                1.0,
+            ),
+            Lactation => ki(
+                *self,
+                "Lactation (0/1)",
+                "code",
+                Latest,
+                None,
+                None,
+                None,
+                0.0,
+                1.0,
+            ),
+            Perimenopause => ki(
+                *self,
+                "Perimenopause state (0/1)",
+                "code",
+                Latest,
+                None,
+                None,
+                None,
+                0.0,
+                1.0,
+            ),
+            Menopause => ki(
+                *self,
+                "Menopause state (0/1)",
+                "code",
+                Latest,
+                None,
+                None,
+                None,
+                0.0,
+                1.0,
+            ),
         }
     }
 }
@@ -399,28 +1241,89 @@ impl HealthKind {
 pub fn all_kinds() -> Vec<HealthKind> {
     use HealthKind::*;
     vec![
-        Steps, Distance, ActiveEnergy, BasalEnergy, TotalEnergy, ExerciseTime, StandTime,
-        FlightsClimbed, PushCount, ElevationGained,
-        HeartRate, RestingHeartRate, HrvSdnn, HrvRmssd, HeartRateRecoveryOneMinute,
-        RespiratoryRate, OxygenSaturation, BloodPressure, BloodGlucose, BodyTemperature,
-        SkinTemperature, SleepingWristTemperature, AtrialFibrillationBurden,
-        BodyMass, Height, BodyMassIndex, BodyFatPercent, LeanBodyMass, BodyWaterMass,
-        BoneMass, WaistCircumference,
-        Vo2Max, WalkingSpeed, WalkingStepLength, WalkingAsymmetryPercent,
-        WalkingDoubleSupportPercent, WalkingSteadiness, SixMinuteWalkDistance,
-        StairAscentSpeed, StairDescentSpeed,
-        RunningSpeed, RunningPower, RunningCadence, RunningStrideLength,
-        RunningGroundContactTime, RunningVerticalOscillation,
-        CyclingPower, CyclingCadence, CyclingSpeed, CyclingFunctionalThresholdPower,
-        Power, Speed, SwimmingStrokeCount,
-        MindfulMinutes, Hydration, EnvironmentalAudioExposure, HeadphoneAudioExposure,
+        Steps,
+        Distance,
+        ActiveEnergy,
+        BasalEnergy,
+        TotalEnergy,
+        ExerciseTime,
+        StandTime,
+        FlightsClimbed,
+        PushCount,
+        ElevationGained,
+        HeartRate,
+        RestingHeartRate,
+        HrvSdnn,
+        HrvRmssd,
+        HeartRateRecoveryOneMinute,
+        RespiratoryRate,
+        OxygenSaturation,
+        BloodPressure,
+        BloodGlucose,
+        BodyTemperature,
+        SkinTemperature,
+        SleepingWristTemperature,
+        AtrialFibrillationBurden,
+        BodyMass,
+        Height,
+        BodyMassIndex,
+        BodyFatPercent,
+        LeanBodyMass,
+        BodyWaterMass,
+        BoneMass,
+        WaistCircumference,
+        Vo2Max,
+        WalkingSpeed,
+        WalkingStepLength,
+        WalkingAsymmetryPercent,
+        WalkingDoubleSupportPercent,
+        WalkingSteadiness,
+        SixMinuteWalkDistance,
+        StairAscentSpeed,
+        StairDescentSpeed,
+        RunningSpeed,
+        RunningPower,
+        RunningCadence,
+        RunningStrideLength,
+        RunningGroundContactTime,
+        RunningVerticalOscillation,
+        CyclingPower,
+        CyclingCadence,
+        CyclingSpeed,
+        CyclingFunctionalThresholdPower,
+        Power,
+        Speed,
+        SwimmingStrokeCount,
+        MindfulMinutes,
+        Hydration,
+        EnvironmentalAudioExposure,
+        HeadphoneAudioExposure,
         Electrocardiogram,
-        DietaryEnergy, DietaryProtein, DietaryCarbohydrates, DietaryFat, DietaryFiber,
-        DietarySugar, DietarySodium, DietaryCaffeine, DietaryCalcium, DietaryIron,
-        DietaryPotassium, DietaryVitaminC,
-        MenstruationFlow, OvulationTest,
-        Stress, StateOfMind, BasalBodyTemperature, CervicalMucus, SexualActivity,
-        Contraception, PregnancyTest, ProgesteroneTest, Lactation, Perimenopause, Menopause,
+        DietaryEnergy,
+        DietaryProtein,
+        DietaryCarbohydrates,
+        DietaryFat,
+        DietaryFiber,
+        DietarySugar,
+        DietarySodium,
+        DietaryCaffeine,
+        DietaryCalcium,
+        DietaryIron,
+        DietaryPotassium,
+        DietaryVitaminC,
+        MenstruationFlow,
+        OvulationTest,
+        Stress,
+        StateOfMind,
+        BasalBodyTemperature,
+        CervicalMucus,
+        SexualActivity,
+        Contraception,
+        PregnancyTest,
+        ProgesteroneTest,
+        Lactation,
+        Perimenopause,
+        Menopause,
     ]
 }
 
@@ -438,7 +1341,13 @@ pub fn kind_from_external(system: &str, external: &str) -> Option<HealthKind> {
     for kind in all_kinds() {
         let info = kind.info();
         let matches = match system {
-            "apple" => info.apple.as_deref().map(|a| a == ext || a.ends_with(bare)).unwrap_or(false) && bare.len() > 2,
+            "apple" => {
+                info.apple
+                    .as_deref()
+                    .map(|a| a == ext || a.ends_with(bare))
+                    .unwrap_or(false)
+                    && bare.len() > 2
+            }
             "health_connect" => info.health_connect.as_deref() == Some(ext),
             "huawei" => info.huawei.as_deref() == Some(ext),
             _ => false,
@@ -457,7 +1366,6 @@ pub fn kind_from_external(system: &str, external: &str) -> Option<HealthKind> {
     None
 }
 
-
 impl Serialize for HealthKind {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
@@ -467,7 +1375,8 @@ impl Serialize for HealthKind {
 impl<'de> Deserialize<'de> for HealthKind {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = String::deserialize(deserializer)?;
-        HealthKind::from_canonical(&s).ok_or_else(|| serde::de::Error::unknown_variant(&s, &["see GET /api/health/types"]))
+        HealthKind::from_canonical(&s)
+            .ok_or_else(|| serde::de::Error::unknown_variant(&s, &["see GET /api/health/types"]))
     }
 }
 
@@ -507,20 +1416,41 @@ impl HealthSample {
     pub fn dedup_key(&self) -> String {
         if let Some(ext) = &self.external_id {
             if !ext.trim().is_empty() {
-                let src = if self.source.is_empty() { "unknown" } else { &self.source };
+                let src = if self.source.is_empty() {
+                    "unknown"
+                } else {
+                    &self.source
+                };
                 return format!("ext:{}:{}", src, sha256_hex(ext.as_bytes()));
             }
         }
         format!(
             "hash:{}",
-            sha256_hex(format!("{:?}|{}|{}|{}|{}|{:?}|{}", self.kind, self.start_at, self.effective_end(), self.source, self.value, self.value2, self.unit).as_bytes())
+            sha256_hex(
+                format!(
+                    "{:?}|{}|{}|{}|{}|{:?}|{}",
+                    self.kind,
+                    self.start_at,
+                    self.effective_end(),
+                    self.source,
+                    self.value,
+                    self.value2,
+                    self.unit
+                )
+                .as_bytes()
+            )
         )
     }
 }
 
 /// Convert a sample's value(s) from its stated unit into the canonical unit
 /// for its kind. Empty unit = already canonical.
-fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -> Option<(f64, Option<f64>)> {
+fn convert_unit(
+    kind: HealthKind,
+    value: f64,
+    value2: Option<f64>,
+    unit: &str,
+) -> Option<(f64, Option<f64>)> {
     use HealthKind::*;
     let u = unit.trim().to_lowercase();
     if u.is_empty() {
@@ -549,7 +1479,9 @@ fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -
         _ => None,
     };
     let energy = |v: f64, u: &str| match u {
-        "kcal" | "kilocalorie" | "kilocalories" | "cal" => Some(if u == "cal" { v / 1000.0 } else { v }),
+        "kcal" | "kilocalorie" | "kilocalories" | "cal" => {
+            Some(if u == "cal" { v / 1000.0 } else { v })
+        }
         "kj" | "kilojoule" | "kilojoules" => Some(v / 4.184),
         "j" | "joule" | "joules" => Some(v / 4184.0),
         _ => None,
@@ -564,9 +1496,17 @@ fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -
     match kind {
         Distance | SixMinuteWalkDistance | ElevationGained => dist(value, &u).map(|v| (v, v2(1.0))),
         BodyMass | LeanBodyMass | BodyWaterMass | BoneMass => mass(value, &u).map(|v| (v, v2(1.0))),
-        Height | WaistCircumference | WalkingStepLength | RunningStrideLength => length(value, &u).map(|v| (v, v2(1.0))),
-        ActiveEnergy | BasalEnergy | TotalEnergy | DietaryEnergy => energy(value, &u).map(|v| (v, v2(1.0))),
-        OxygenSaturation | BodyFatPercent | AtrialFibrillationBurden | WalkingAsymmetryPercent | WalkingDoubleSupportPercent => {
+        Height | WaistCircumference | WalkingStepLength | RunningStrideLength => {
+            length(value, &u).map(|v| (v, v2(1.0)))
+        }
+        ActiveEnergy | BasalEnergy | TotalEnergy | DietaryEnergy => {
+            energy(value, &u).map(|v| (v, v2(1.0)))
+        }
+        OxygenSaturation
+        | BodyFatPercent
+        | AtrialFibrillationBurden
+        | WalkingAsymmetryPercent
+        | WalkingDoubleSupportPercent => {
             if u == "%" || u == "percent" {
                 // HealthKit percent values can arrive as fractions (0.98).
                 let conv = |v: f64| if v > 0.0 && v <= 1.0 { v * 100.0 } else { v };
@@ -586,25 +1526,30 @@ fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -
         }
         BloodGlucose => match u.as_str() {
             "mmol/l" | "mmol" => Some((value, value2)),
-            "mg/dl" | "mg" => Some((value / 18.0, value2.map(|x| x / 18.0))),
+            "mg/dl" | "mg" => Some((value / 18.016, value2.map(|x| x / 18.016))),
             "g/l" => Some((value * 5.55, value2.map(|x| x * 5.55))),
             _ => None,
         },
-        BodyTemperature | SkinTemperature | SleepingWristTemperature | BasalBodyTemperature => match u.as_str() {
-            "degc" | "c" | "°c" | "celsius" => Some((value, value2)),
-            "degf" | "f" | "°f" | "fahrenheit" => {
-                // Sleeping-wrist deviation has no absolute zero shift scale
-                // difference beyond the factor; converted the same way for
-                // absolute temps. For a deviation, treat as plain scaling.
-                if kind == SleepingWristTemperature {
-                    Some((value * 5.0 / 9.0, value2.map(|x| x * 5.0 / 9.0)))
-                } else {
-                    Some(((value - 32.0) * 5.0 / 9.0, value2.map(|x| (x - 32.0) * 5.0 / 9.0)))
+        BodyTemperature | SkinTemperature | SleepingWristTemperature | BasalBodyTemperature => {
+            match u.as_str() {
+                "degc" | "c" | "°c" | "celsius" => Some((value, value2)),
+                "degf" | "f" | "°f" | "fahrenheit" => {
+                    // Sleeping-wrist deviation has no absolute zero shift scale
+                    // difference beyond the factor; converted the same way for
+                    // absolute temps. For a deviation, treat as plain scaling.
+                    if kind == SleepingWristTemperature {
+                        Some((value * 5.0 / 9.0, value2.map(|x| x * 5.0 / 9.0)))
+                    } else {
+                        Some((
+                            (value - 32.0) * 5.0 / 9.0,
+                            value2.map(|x| (x - 32.0) * 5.0 / 9.0),
+                        ))
+                    }
                 }
+                "k" | "kelvin" => Some((value - 273.15, value2.map(|x| x - 273.15))),
+                _ => None,
             }
-            "k" | "kelvin" => Some((value - 273.15, value2.map(|x| x - 273.15))),
-            _ => None,
-        },
+        }
         BloodPressure => match u.as_str() {
             "mmhg" => Some((value, value2)),
             "kpa" => Some((value * 7.50062, value2.map(|x| x * 7.50062))),
@@ -613,15 +1558,20 @@ fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -
         ExerciseTime | StandTime | MindfulMinutes => match u.as_str() {
             "min" | "mins" | "minute" | "minutes" => Some((value, value2)),
             "hr" | "hrs" | "h" | "hour" | "hours" => Some((value * 60.0, value2.map(|x| x * 60.0))),
-            "s" | "sec" | "secs" | "second" | "seconds" => Some((value / 60.0, value2.map(|x| x / 60.0))),
+            "s" | "sec" | "secs" | "second" | "seconds" => {
+                Some((value / 60.0, value2.map(|x| x / 60.0)))
+            }
             _ => None,
         },
-        WalkingSpeed | StairAscentSpeed | StairDescentSpeed | RunningSpeed | CyclingSpeed | Speed => {
-            speed(value, &u).map(|v| (v, v2(1.0)))
-        }
+        WalkingSpeed | StairAscentSpeed | StairDescentSpeed | RunningSpeed | CyclingSpeed
+        | Speed => speed(value, &u).map(|v| (v, v2(1.0))),
         Hydration => match u.as_str() {
-            "ml" | "milliliter" | "milliliters" | "millilitre" | "millilitres" => Some((value, value2)),
-            "l" | "liter" | "liters" | "litre" | "litres" => Some((value * 1000.0, value2.map(|x| x * 1000.0))),
+            "ml" | "milliliter" | "milliliters" | "millilitre" | "millilitres" => {
+                Some((value, value2))
+            }
+            "l" | "liter" | "liters" | "litre" | "litres" => {
+                Some((value * 1000.0, value2.map(|x| x * 1000.0)))
+            }
             "cl" => Some((value * 10.0, value2.map(|x| x * 10.0))),
             _ => None,
         },
@@ -640,11 +1590,17 @@ fn convert_unit(kind: HealthKind, value: f64, value2: Option<f64>, unit: &str) -
 /// canonicalised sample or a human-readable rejection reason.
 pub fn validate_sample(mut s: HealthSample) -> Result<HealthSample, String> {
     if !valid_timestamp(&s.start_at) {
-        return Err(format!("invalid start_at {:?} (expected ISO 8601 date-time)", s.start_at));
+        return Err(format!(
+            "invalid start_at {:?} (expected ISO 8601 date-time)",
+            s.start_at
+        ));
     }
     if let Some(end) = &s.end_at {
         if !valid_timestamp(end) {
-            return Err(format!("invalid end_at {:?} (expected ISO 8601 date-time)", end));
+            return Err(format!(
+                "invalid end_at {:?} (expected ISO 8601 date-time)",
+                end
+            ));
         }
         if parse_timestamp(end) < parse_timestamp(&s.start_at) {
             return Err("end_at is before start_at".to_string());
@@ -660,15 +1616,26 @@ pub fn validate_sample(mut s: HealthSample) -> Result<HealthSample, String> {
     s.unit = s.kind.info().unit;
     let info = s.kind.info();
     if s.kind == HealthKind::BloodPressure {
-        let dia = s.value2.ok_or("blood_pressure_mmhg needs value2 (diastolic mmHg)")?;
+        let dia = s
+            .value2
+            .ok_or("blood_pressure_mmhg needs value2 (diastolic mmHg)")?;
         if s.value < info.min || s.value > info.max || dia < 20.0 || dia > 200.0 {
-            return Err(format!("blood pressure out of range (systolic {}..{}, diastolic 20..200)", info.min, info.max));
+            return Err(format!(
+                "blood pressure out of range (systolic {}..{}, diastolic 20..200)",
+                info.min, info.max
+            ));
         }
         if s.value < dia {
             return Err("systolic must be >= diastolic".to_string());
         }
     } else if s.value < info.min || s.value > info.max {
-        return Err(format!("{} value {} outside {}..{}", s.kind.as_str(), s.value, info.min, info.max));
+        return Err(format!(
+            "{} value {} outside {}..{}",
+            s.kind.as_str(),
+            s.value,
+            info.min,
+            info.max
+        ));
     }
     s.source = s.source.trim().to_string();
     Ok(s)
@@ -701,7 +1668,13 @@ impl SleepStageKind {
         }
     }
     pub fn from_canonical(s: &str) -> SleepStageKind {
-        match s.trim().to_lowercase().replace(' ', "_").replace('-', "_").as_str() {
+        match s
+            .trim()
+            .to_lowercase()
+            .replace(' ', "_")
+            .replace('-', "_")
+            .as_str()
+        {
             "in_bed" | "inbed" => SleepStageKind::InBed,
             "awake" => SleepStageKind::Awake,
             "core" | "asleep_core" | "light" => SleepStageKind::Core,
@@ -712,7 +1685,13 @@ impl SleepStageKind {
         }
     }
     pub fn is_asleep(&self) -> bool {
-        matches!(self, SleepStageKind::Core | SleepStageKind::Deep | SleepStageKind::Rem | SleepStageKind::Unspecified)
+        matches!(
+            self,
+            SleepStageKind::Core
+                | SleepStageKind::Deep
+                | SleepStageKind::Rem
+                | SleepStageKind::Unspecified
+        )
     }
 }
 
@@ -746,17 +1725,37 @@ impl SleepSession {
     pub fn dedup_key(&self) -> String {
         if let Some(ext) = &self.external_id {
             if !ext.trim().is_empty() {
-                return format!("ext:{}:{}", if self.source.is_empty() { "unknown" } else { &self.source }, sha256_hex(ext.as_bytes()));
+                return format!(
+                    "ext:{}:{}",
+                    if self.source.is_empty() {
+                        "unknown"
+                    } else {
+                        &self.source
+                    },
+                    sha256_hex(ext.as_bytes())
+                );
             }
         }
-        sha256_hex(format!("{}|{}|{}|{}|{}", self.start_at, self.end_at, self.source, self.stages.len(), self.is_nap).as_bytes())
+        sha256_hex(
+            format!(
+                "{}|{}|{}|{}|{}",
+                self.start_at,
+                self.end_at,
+                self.source,
+                self.stages.len(),
+                self.is_nap
+            )
+            .as_bytes(),
+        )
     }
 
     pub fn minutes_for(&self, kinds: &[SleepStageKind]) -> f64 {
         let mut total = 0.0;
         for st in &self.stages {
             if kinds.contains(&st.stage) {
-                if let (Some(a), Some(b)) = (parse_timestamp(&st.start_at), parse_timestamp(&st.end_at)) {
+                if let (Some(a), Some(b)) =
+                    (parse_timestamp(&st.start_at), parse_timestamp(&st.end_at))
+                {
                     total += ((b - a).max(0) as f64) / 60.0;
                 }
             }
@@ -767,11 +1766,19 @@ impl SleepSession {
     /// Minutes asleep: sum of asleep stages, or the whole session span when
     /// no stages were recorded.
     pub fn asleep_minutes(&self) -> f64 {
-        let staged = self.minutes_for(&[SleepStageKind::Core, SleepStageKind::Deep, SleepStageKind::Rem, SleepStageKind::Unspecified]);
+        let staged = self.minutes_for(&[
+            SleepStageKind::Core,
+            SleepStageKind::Deep,
+            SleepStageKind::Rem,
+            SleepStageKind::Unspecified,
+        ]);
         if staged > 0.0 {
             return staged;
         }
-        match (parse_timestamp(&self.start_at), parse_timestamp(&self.end_at)) {
+        match (
+            parse_timestamp(&self.start_at),
+            parse_timestamp(&self.end_at),
+        ) {
             (Some(a), Some(b)) if b > a => (b - a) as f64 / 60.0,
             _ => 0.0,
         }
@@ -794,7 +1801,10 @@ impl SleepSession {
         let span = if in_bed > 0.0 {
             in_bed
         } else {
-            match (parse_timestamp(&self.start_at), parse_timestamp(&self.end_at)) {
+            match (
+                parse_timestamp(&self.start_at),
+                parse_timestamp(&self.end_at),
+            ) {
                 (Some(a), Some(b)) if b > a => (b - a) as f64 / 60.0,
                 _ => 0.0,
             }
@@ -811,7 +1821,10 @@ pub fn validate_sleep_session(mut s: SleepSession) -> Result<SleepSession, Strin
     if !valid_timestamp(&s.start_at) || !valid_timestamp(&s.end_at) {
         return Err("sleep session start_at/end_at must be ISO 8601 date-times".to_string());
     }
-    let (a, b) = (parse_timestamp(&s.start_at).unwrap(), parse_timestamp(&s.end_at).unwrap());
+    let (a, b) = (
+        parse_timestamp(&s.start_at).unwrap(),
+        parse_timestamp(&s.end_at).unwrap(),
+    );
     if b <= a {
         return Err("sleep end_at must be after start_at".to_string());
     }
@@ -853,6 +1866,10 @@ pub struct HealthWorkout {
     pub avg_heart_rate_bpm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_heart_rate_bpm: Option<f64>,
+    /// Session rating of perceived exertion, 0-10 (Foster). Used as the
+    /// training-load fallback when no average heart rate is available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rpe: Option<f64>,
     #[serde(default)]
     pub note: String,
 }
@@ -861,13 +1878,30 @@ impl HealthWorkout {
     pub fn dedup_key(&self) -> String {
         if let Some(ext) = &self.external_id {
             if !ext.trim().is_empty() {
-                return format!("ext:{}:{}", if self.source.is_empty() { "unknown" } else { &self.source }, sha256_hex(ext.as_bytes()));
+                return format!(
+                    "ext:{}:{}",
+                    if self.source.is_empty() {
+                        "unknown"
+                    } else {
+                        &self.source
+                    },
+                    sha256_hex(ext.as_bytes())
+                );
             }
         }
-        sha256_hex(format!("{}|{}|{}|{}", self.activity_type, self.start_at, self.end_at, self.source).as_bytes())
+        sha256_hex(
+            format!(
+                "{}|{}|{}|{}",
+                self.activity_type, self.start_at, self.end_at, self.source
+            )
+            .as_bytes(),
+        )
     }
     pub fn duration_minutes(&self) -> f64 {
-        match (parse_timestamp(&self.start_at), parse_timestamp(&self.end_at)) {
+        match (
+            parse_timestamp(&self.start_at),
+            parse_timestamp(&self.end_at),
+        ) {
             (Some(a), Some(b)) if b > a => (b - a) as f64 / 60.0,
             _ => 0.0,
         }
@@ -879,7 +1913,11 @@ impl HealthWorkout {
 /// onto a lowercase snake_case canonical name.
 pub fn canonical_activity_type(raw: &str) -> String {
     let mut s = raw.trim().to_string();
-    for prefix in ["HKWorkoutActivityType", "HKWorkoutActivityType", "workoutActivityType"] {
+    for prefix in [
+        "HKWorkoutActivityType",
+        "HKWorkoutActivityType",
+        "workoutActivityType",
+    ] {
         if let Some(rest) = s.strip_prefix(prefix) {
             s = rest.to_string();
             break;
@@ -916,7 +1954,15 @@ pub fn validate_workout(mut w: HealthWorkout) -> Result<HealthWorkout, String> {
             return Err("distance_m must be >= 0".to_string());
         }
     }
-    for hr in [w.avg_heart_rate_bpm, w.max_heart_rate_bpm].into_iter().flatten() {
+    if let Some(rpe) = w.rpe {
+        if !rpe.is_finite() || !(0.0..=10.0).contains(&rpe) {
+            return Err("rpe must be within 0..=10".to_string());
+        }
+    }
+    for hr in [w.avg_heart_rate_bpm, w.max_heart_rate_bpm]
+        .into_iter()
+        .flatten()
+    {
         if !hr.is_finite() || !(20.0..=250.0).contains(&hr) {
             return Err("heart rate outside 20..250 bpm".to_string());
         }
@@ -946,7 +1992,9 @@ pub struct HealthCharacteristics {
     pub note: String,
 }
 
-pub fn validate_characteristics(mut c: HealthCharacteristics) -> Result<HealthCharacteristics, String> {
+pub fn validate_characteristics(
+    mut c: HealthCharacteristics,
+) -> Result<HealthCharacteristics, String> {
     if let Some(dob) = &c.date_of_birth {
         if date_to_day_number(dob.trim()).is_none() {
             return Err("date_of_birth must be YYYY-MM-DD".to_string());
@@ -962,7 +2010,11 @@ pub fn validate_characteristics(mut c: HealthCharacteristics) -> Result<HealthCh
     }
     if let Some(bt) = &c.blood_type {
         let s = bt.trim().to_uppercase().replace(' ', "");
-        let norm = if s == "NOTSET" || s == "NOT_SET" { "not_set".to_string() } else { s };
+        let norm = if s == "NOTSET" || s == "NOT_SET" {
+            "not_set".to_string()
+        } else {
+            s
+        };
         if !["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "not_set"].contains(&norm.as_str()) {
             return Err("blood_type must be A+/A-/B+/B-/AB+/AB-/O+/O-/not_set".to_string());
         }
@@ -1034,11 +2086,17 @@ pub fn summarize_kind(samples: &[HealthSample], kind: HealthKind) -> KindSummary
     out.avg = Some(sum / vals.len() as f64);
     out.min = vals.iter().cloned().reduce(f64::min);
     out.max = vals.iter().cloned().reduce(f64::max);
-    let latest = mine.iter().max_by(|a, b| a.start_at.cmp(&b.start_at)).unwrap();
+    let latest = mine
+        .iter()
+        .max_by(|a, b| a.start_at.cmp(&b.start_at))
+        .unwrap();
     out.latest_value = Some(latest.value);
     out.latest_value2 = latest.value2;
     out.latest_at = Some(latest.start_at.clone());
-    out.first_at = mine.iter().min_by(|a, b| a.start_at.cmp(&b.start_at)).map(|s| s.start_at.clone());
+    out.first_at = mine
+        .iter()
+        .min_by(|a, b| a.start_at.cmp(&b.start_at))
+        .map(|s| s.start_at.clone());
     out
 }
 
@@ -1058,7 +2116,9 @@ pub fn daily_series(samples: &[HealthSample], kind: HealthKind) -> Vec<(String, 
         .map(|(date, day)| {
             let value = match agg {
                 Aggregation::Sum => day.iter().map(|s| s.value).sum(),
-                Aggregation::Average | Aggregation::Pair => day.iter().map(|s| s.value).sum::<f64>() / day.len() as f64,
+                Aggregation::Average | Aggregation::Pair => {
+                    day.iter().map(|s| s.value).sum::<f64>() / day.len() as f64
+                }
                 Aggregation::Latest => day
                     .iter()
                     .max_by(|a, b| a.start_at.cmp(&b.start_at))
@@ -1088,7 +2148,11 @@ pub struct HealthTrend {
 
 /// Trend over daily values with Apple-like windows (90 days vs the prior
 /// 365 days), anchored at `end_date` (defaults to the latest sample day).
-pub fn trend_for_kind(samples: &[HealthSample], kind: HealthKind, end_date: Option<&str>) -> HealthTrend {
+pub fn trend_for_kind(
+    samples: &[HealthSample],
+    kind: HealthKind,
+    end_date: Option<&str>,
+) -> HealthTrend {
     let series = daily_series(samples, kind);
     let end_n = end_date
         .and_then(date_to_day_number)
@@ -1096,7 +2160,9 @@ pub fn trend_for_kind(samples: &[HealthSample], kind: HealthKind, end_date: Opti
     let (mut recent, mut prior) = (Vec::new(), Vec::new());
     if let Some(end) = end_n {
         for (date, v) in &series {
-            let Some(n) = date_to_day_number(date) else { continue };
+            let Some(n) = date_to_day_number(date) else {
+                continue;
+            };
             if n > end {
                 continue;
             }
@@ -1232,12 +2298,22 @@ fn sum_of(samples: &[HealthSample], kind: HealthKind, date: &str) -> Option<f64>
 fn latest_of(samples: &[HealthSample], kind: HealthKind, date: Option<&str>) -> Option<f64> {
     samples
         .iter()
-        .filter(|s| s.kind == kind && date.map(|d| timestamp_date(&s.start_at).as_deref() == Some(d)).unwrap_or(true))
+        .filter(|s| {
+            s.kind == kind
+                && date
+                    .map(|d| timestamp_date(&s.start_at).as_deref() == Some(d))
+                    .unwrap_or(true)
+        })
         .max_by(|a, b| a.start_at.cmp(&b.start_at))
         .map(|s| s.value)
 }
 
-pub fn day_summary(samples: &[HealthSample], sleeps: &[SleepSession], workouts: &[HealthWorkout], date: &str) -> DayHealthSummary {
+pub fn day_summary(
+    samples: &[HealthSample],
+    sleeps: &[SleepSession],
+    workouts: &[HealthWorkout],
+    date: &str,
+) -> DayHealthSummary {
     use HealthKind::*;
     let bp: Vec<&HealthSample> = samples
         .iter()
@@ -1249,7 +2325,10 @@ pub fn day_summary(samples: &[HealthSample], sleeps: &[SleepSession], workouts: 
         let n = bp.len() as f64;
         (
             Some(bp.iter().map(|s| s.value).sum::<f64>() / n),
-            Some(bp.iter().filter_map(|s| s.value2).sum::<f64>() / bp.iter().filter(|s| s.value2.is_some()).count().max(1) as f64),
+            Some(
+                bp.iter().filter_map(|s| s.value2).sum::<f64>()
+                    / bp.iter().filter(|s| s.value2.is_some()).count().max(1) as f64,
+            ),
         )
     };
     // Sleep belongs to the local day it ends on (the morning of waking).
@@ -1293,16 +2372,37 @@ pub fn day_summary(samples: &[HealthSample], sleeps: &[SleepSession], workouts: 
         hydration_ml: sum_of(samples, Hydration, date),
         elevation_gained_m: sum_of(samples, ElevationGained, date),
         sleep_minutes,
-        sleep_deep_minutes: if todays_sleeps.is_empty() { None } else { Some(todays_sleeps.iter().map(|s| s.deep_minutes()).sum()) },
-        sleep_rem_minutes: if todays_sleeps.is_empty() { None } else { Some(todays_sleeps.iter().map(|s| s.rem_minutes()).sum()) },
-        sleep_core_minutes: if todays_sleeps.is_empty() { None } else { Some(todays_sleeps.iter().map(|s| s.core_minutes()).sum()) },
+        sleep_deep_minutes: if todays_sleeps.is_empty() {
+            None
+        } else {
+            Some(todays_sleeps.iter().map(|s| s.deep_minutes()).sum())
+        },
+        sleep_rem_minutes: if todays_sleeps.is_empty() {
+            None
+        } else {
+            Some(todays_sleeps.iter().map(|s| s.rem_minutes()).sum())
+        },
+        sleep_core_minutes: if todays_sleeps.is_empty() {
+            None
+        } else {
+            Some(todays_sleeps.iter().map(|s| s.core_minutes()).sum())
+        },
         sleep_efficiency: todays_sleeps.iter().filter_map(|s| s.efficiency()).next(),
-        workouts: Some(workouts.iter().filter(|w| timestamp_date(&w.start_at).as_deref() == Some(date)).count()),
+        workouts: Some(
+            workouts
+                .iter()
+                .filter(|w| timestamp_date(&w.start_at).as_deref() == Some(date))
+                .count(),
+        ),
     }
 }
 
 /// All days present in the samples/sleeps/workouts, oldest first.
-pub fn all_days(samples: &[HealthSample], sleeps: &[SleepSession], workouts: &[HealthWorkout]) -> Vec<DayHealthSummary> {
+pub fn all_days(
+    samples: &[HealthSample],
+    sleeps: &[SleepSession],
+    workouts: &[HealthWorkout],
+) -> Vec<DayHealthSummary> {
     let mut days = BTreeSet::<String>::new();
     for s in samples {
         if let Some(d) = timestamp_date(&s.start_at) {
@@ -1319,7 +2419,9 @@ pub fn all_days(samples: &[HealthSample], sleeps: &[SleepSession], workouts: &[H
             days.insert(d);
         }
     }
-    days.iter().map(|d| day_summary(samples, sleeps, workouts, d)).collect()
+    days.iter()
+        .map(|d| day_summary(samples, sleeps, workouts, d))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1342,28 +2444,94 @@ pub fn range_flags(samples: &[HealthSample], sleeps: &[SleepSession]) -> Vec<Hea
     let sorted = sorted_samples(samples);
     let mut out = Vec::new();
     let push = |out: &mut Vec<HealthFlag>, s: &HealthSample, label: &str, note: &str| {
-        out.push(HealthFlag { kind: s.kind.as_str().to_string(), at: Some(s.start_at.clone()), value: s.value, value2: s.value2, label: label.to_string(), note: note.to_string() });
+        out.push(HealthFlag {
+            kind: s.kind.as_str().to_string(),
+            at: Some(s.start_at.clone()),
+            value: s.value,
+            value2: s.value2,
+            label: label.to_string(),
+            note: note.to_string(),
+        });
     };
     for s in &sorted {
         match s.kind {
-            RestingHeartRate if s.value > 100.0 => push(&mut out, s, "resting_heart_rate_high", "Resting heart rate above 100 bpm."),
-            HeartRate if s.value > 200.0 => push(&mut out, s, "heart_rate_very_high", "Heart rate above 200 bpm."),
-            HeartRate if s.value < 40.0 => push(&mut out, s, "heart_rate_low", "Heart rate below 40 bpm."),
-            OxygenSaturation if s.value < 90.0 => push(&mut out, s, "spo2_low", "Blood oxygen below 90%."),
-            OxygenSaturation if s.value < 95.0 => push(&mut out, s, "spo2_below_typical", "Blood oxygen below the typical 95%+ range."),
-            BodyTemperature if s.value >= 38.0 => push(&mut out, s, "temperature_fever_range", "Body temperature at or above 38 C."),
-            BodyTemperature if s.value <= 35.0 => push(&mut out, s, "temperature_low", "Body temperature at or below 35 C."),
-            BloodGlucose if s.value < 3.9 => push(&mut out, s, "glucose_low", "Blood glucose below 3.9 mmol/L."),
-            BloodGlucose if s.value > 10.0 => push(&mut out, s, "glucose_high", "Blood glucose above 10 mmol/L."),
-            RespiratoryRate if s.value > 24.0 => push(&mut out, s, "respiratory_rate_high", "Respiratory rate above 24/min."),
+            RestingHeartRate if s.value > 100.0 => push(
+                &mut out,
+                s,
+                "resting_heart_rate_high",
+                "Resting heart rate above 100 bpm.",
+            ),
+            HeartRate if s.value > 200.0 => push(
+                &mut out,
+                s,
+                "heart_rate_very_high",
+                "Heart rate above 200 bpm.",
+            ),
+            HeartRate if s.value < 40.0 => {
+                push(&mut out, s, "heart_rate_low", "Heart rate below 40 bpm.")
+            }
+            OxygenSaturation if s.value < 90.0 => {
+                push(&mut out, s, "spo2_low", "Blood oxygen below 90%.")
+            }
+            OxygenSaturation if s.value < 95.0 => push(
+                &mut out,
+                s,
+                "spo2_below_typical",
+                "Blood oxygen below the typical 95%+ range.",
+            ),
+            BodyTemperature if s.value >= 38.0 => push(
+                &mut out,
+                s,
+                "temperature_fever_range",
+                "Body temperature at or above 38 C.",
+            ),
+            BodyTemperature if s.value <= 35.0 => push(
+                &mut out,
+                s,
+                "temperature_low",
+                "Body temperature at or below 35 C.",
+            ),
+            BloodGlucose if s.value < 3.9 => push(
+                &mut out,
+                s,
+                "glucose_low",
+                "Blood glucose below 3.9 mmol/L.",
+            ),
+            BloodGlucose if s.value > 10.0 => push(
+                &mut out,
+                s,
+                "glucose_high",
+                "Blood glucose above 10 mmol/L.",
+            ),
+            RespiratoryRate if s.value > 24.0 => push(
+                &mut out,
+                s,
+                "respiratory_rate_high",
+                "Respiratory rate above 24/min.",
+            ),
             BloodPressure => {
                 if let Some(dia) = s.value2 {
                     if s.value >= 180.0 || dia >= 120.0 {
-                        push(&mut out, s, "blood_pressure_very_high", "Blood pressure at or above 180/120 mmHg.");
+                        push(
+                            &mut out,
+                            s,
+                            "blood_pressure_very_high",
+                            "Blood pressure at or above 180/120 mmHg.",
+                        );
                     } else if s.value >= 130.0 || dia >= 80.0 {
-                        push(&mut out, s, "blood_pressure_elevated_or_high", "Blood pressure at/above 130 systolic or 80 diastolic.");
+                        push(
+                            &mut out,
+                            s,
+                            "blood_pressure_elevated_or_high",
+                            "Blood pressure at/above 130 systolic or 80 diastolic.",
+                        );
                     } else if s.value < 90.0 || dia < 60.0 {
-                        push(&mut out, s, "blood_pressure_low", "Blood pressure below 90 systolic or 60 diastolic.");
+                        push(
+                            &mut out,
+                            s,
+                            "blood_pressure_low",
+                            "Blood pressure below 90 systolic or 60 diastolic.",
+                        );
                     }
                 }
             }
@@ -1519,14 +2687,23 @@ fn xml_tags(xml: &str) -> Vec<XmlTag> {
         let closing = inner.starts_with('/');
         let body = if closing { inner[1..].trim() } else { inner };
         let self_closing = !closing && body.ends_with('/');
-        let body = if self_closing { body[..body.len() - 1].trim() } else { body };
+        let body = if self_closing {
+            body[..body.len() - 1].trim()
+        } else {
+            body
+        };
         let mut split = body.splitn(2, |c: char| c.is_whitespace());
         let name = split.next().unwrap_or("").to_string();
         if name.is_empty() {
             continue;
         }
         let rest = split.next().unwrap_or("");
-        tags.push(XmlTag { name, attrs: parse_attrs(rest), closing, self_closing, });
+        tags.push(XmlTag {
+            name,
+            attrs: parse_attrs(rest),
+            closing,
+            self_closing,
+        });
     }
     tags
 }
@@ -1552,7 +2729,13 @@ struct BpPart {
 
 impl BpPart {
     fn key(&self) -> String {
-        format!("{}|{}|{}|{}", if self.systolic { "sys" } else { "dia" }, self.start_at, self.source, self.raw_value)
+        format!(
+            "{}|{}|{}|{}",
+            if self.systolic { "sys" } else { "dia" },
+            self.start_at,
+            self.source,
+            self.raw_value
+        )
     }
 }
 
@@ -1585,10 +2768,18 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
     let mut workout: Option<WorkoutBuilder> = None;
 
     let emit_bp = |out: &mut AppleHealthImport, part: &BpPart, pair: &BpPart, correlated: bool| {
-        let (sys, dia) = if part.systolic { (part, pair) } else { (pair, part) };
+        let (sys, dia) = if part.systolic {
+            (part, pair)
+        } else {
+            (pair, part)
+        };
         let ext = format!(
             "apple:bp:{}:{}:{}:{}:{}",
-            sys.start_at, sys.source, sys.raw_value, dia.raw_value, if correlated { "corr" } else { "" }
+            sys.start_at,
+            sys.source,
+            sys.raw_value,
+            dia.raw_value,
+            if correlated { "corr" } else { "" }
         );
         let sample = HealthSample {
             id: String::new(),
@@ -1623,7 +2814,11 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                             systolic: typ.contains("Systolic"),
                             value: v,
                             start_at: start_at.clone(),
-                            end_at: if end_at.is_empty() { start_at.clone() } else { end_at },
+                            end_at: if end_at.is_empty() {
+                                start_at.clone()
+                            } else {
+                                end_at
+                            },
                             source,
                             unit,
                             raw_value: raw_value.clone(),
@@ -1640,8 +2835,12 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                 }
                 if typ.contains("SleepAnalysis") {
                     let stage = match raw_value.as_str() {
-                        v if v.contains("AsleepCore") || v.ends_with("Core") => SleepStageKind::Core,
-                        v if v.contains("AsleepDeep") || v.ends_with("Deep") => SleepStageKind::Deep,
+                        v if v.contains("AsleepCore") || v.ends_with("Core") => {
+                            SleepStageKind::Core
+                        }
+                        v if v.contains("AsleepDeep") || v.ends_with("Deep") => {
+                            SleepStageKind::Deep
+                        }
                         v if v.contains("AsleepREM") || v.contains("Rem") => SleepStageKind::Rem,
                         v if v.contains("Awake") => SleepStageKind::Awake,
                         v if v.contains("InBed") => SleepStageKind::InBed,
@@ -1649,14 +2848,21 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                         _ => SleepStageKind::Unknown,
                     };
                     if valid_timestamp(&start_at) && valid_timestamp(&end_at) {
-                        raw_stages.push(RawStage { stage, start_at, end_at, source });
+                        raw_stages.push(RawStage {
+                            stage,
+                            start_at,
+                            end_at,
+                            source,
+                        });
                     } else {
                         out.skipped_records += 1;
                     }
                     continue;
                 }
                 if typ.contains("MindfulSession") {
-                    if let (Some(a), Some(b)) = (parse_timestamp(&start_at), parse_timestamp(&end_at)) {
+                    if let (Some(a), Some(b)) =
+                        (parse_timestamp(&start_at), parse_timestamp(&end_at))
+                    {
                         if b > a {
                             let ext = format!("apple:mindful:{}:{}:{}", start_at, end_at, source);
                             let sample = HealthSample {
@@ -1687,7 +2893,11 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                     out.skipped_records += 1;
                     continue;
                 };
-                let end_eff = if end_at.is_empty() { start_at.clone() } else { end_at.clone() };
+                let end_eff = if end_at.is_empty() {
+                    start_at.clone()
+                } else {
+                    end_at.clone()
+                };
                 let sample = HealthSample {
                     id: String::new(),
                     kind,
@@ -1697,7 +2907,10 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                     value2: None,
                     unit: unit.clone(),
                     source: source.clone(),
-                    external_id: Some(format!("apple:{}:{}:{}:{}:{}:{}", typ, start_at, end_at, source, raw_value, unit)),
+                    external_id: Some(format!(
+                        "apple:{}:{}:{}:{}:{}:{}",
+                        typ, start_at, end_at, source, raw_value, unit
+                    )),
                     note: String::new(),
                 };
                 match validate_sample(sample) {
@@ -1731,10 +2944,22 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                         finish_workout(&mut out, &w);
                     }
                 } else if tag.self_closing {
-                    let w = WorkoutBuilder { attrs: tag.attrs.clone(), avg_hr: None, max_hr: None, energy_kcal: None, distance_m: None };
+                    let w = WorkoutBuilder {
+                        attrs: tag.attrs.clone(),
+                        avg_hr: None,
+                        max_hr: None,
+                        energy_kcal: None,
+                        distance_m: None,
+                    };
                     finish_workout(&mut out, &w);
                 } else {
-                    workout = Some(WorkoutBuilder { attrs: tag.attrs.clone(), avg_hr: None, max_hr: None, energy_kcal: None, distance_m: None });
+                    workout = Some(WorkoutBuilder {
+                        attrs: tag.attrs.clone(),
+                        avg_hr: None,
+                        max_hr: None,
+                        energy_kcal: None,
+                        distance_m: None,
+                    });
                 }
             }
             "WorkoutStatistics" if !tag.closing => {
@@ -1749,7 +2974,9 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                         if w.max_hr.is_none() {
                             w.max_hr = num("maximum");
                         }
-                    } else if styp.contains("ActiveEnergyBurned") || styp.contains("TotalEnergyBurned") {
+                    } else if styp.contains("ActiveEnergyBurned")
+                        || styp.contains("TotalEnergyBurned")
+                    {
                         if let Some(v) = num("sum") {
                             if let Ok(conv) = validate_sample(HealthSample {
                                 id: String::new(),
@@ -1788,7 +3015,11 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
             }
             "ActivitySummary" if !tag.closing => {
                 let date_raw = attr(&tag.attrs, "dateComponents");
-                let date = if date_raw.len() >= 10 { &date_raw[..10] } else { attr(&tag.attrs, "startDate") };
+                let date = if date_raw.len() >= 10 {
+                    &date_raw[..10]
+                } else {
+                    attr(&tag.attrs, "startDate")
+                };
                 let date = timestamp_date(date).unwrap_or_else(|| date.to_string());
                 let f = |key: &str| attr(&tag.attrs, key).trim().parse::<f64>().unwrap_or(0.0);
                 if date_to_day_number(&date).is_some() {
@@ -1803,7 +3034,17 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                     out.skipped_records += 1;
                 }
             }
-            name if !tag.closing && ["Electrocardiogram", "ECG", "Audiogram", "ClinicalRecord", "VisionPrescription", "Me"].contains(&name) => {
+            name if !tag.closing
+                && [
+                    "Electrocardiogram",
+                    "ECG",
+                    "Audiogram",
+                    "ClinicalRecord",
+                    "VisionPrescription",
+                    "Me",
+                ]
+                .contains(&name) =>
+            {
                 *out.skipped_types.entry(format!("<{}>", name)).or_insert(0) += 1;
             }
             _ => {}
@@ -1824,9 +3065,17 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
             used[i] = true;
             continue;
         }
-        if let Some(j) = bp_parts.iter().enumerate().find(|(j, p)| {
-            !used[*j] && !p.systolic && p.start_at == bp_parts[i].start_at && p.source == bp_parts[i].source
-        }).map(|(j, _)| j) {
+        if let Some(j) = bp_parts
+            .iter()
+            .enumerate()
+            .find(|(j, p)| {
+                !used[*j]
+                    && !p.systolic
+                    && p.start_at == bp_parts[i].start_at
+                    && p.source == bp_parts[i].source
+            })
+            .map(|(j, _)| j)
+        {
             if correlated_keys.contains(&bp_parts[j].key()) {
                 used[i] = true;
                 used[j] = true;
@@ -1849,11 +3098,19 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
             return;
         }
         let start_at = group.first().unwrap().start_at.clone();
-        let end_at = group.iter().map(|s| s.end_at.clone()).max().unwrap_or_else(|| start_at.clone());
+        let end_at = group
+            .iter()
+            .map(|s| s.end_at.clone())
+            .max()
+            .unwrap_or_else(|| start_at.clone());
         let source = group.first().map(|s| s.source.clone()).unwrap_or_default();
         let stages: Vec<SleepStage> = group
             .iter()
-            .map(|s| SleepStage { stage: s.stage, start_at: s.start_at.clone(), end_at: s.end_at.clone() })
+            .map(|s| SleepStage {
+                stage: s.stage,
+                start_at: s.start_at.clone(),
+                end_at: s.end_at.clone(),
+            })
             .collect();
         let session = SleepSession {
             id: String::new(),
@@ -1866,7 +3123,12 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
             note: String::new(),
         };
         let mut session = session;
-        session.external_id = Some(format!("apple:sleep:{}:{}:{}", session.start_at, session.end_at, session.stages.len()));
+        session.external_id = Some(format!(
+            "apple:sleep:{}:{}:{}",
+            session.start_at,
+            session.end_at,
+            session.stages.len()
+        ));
         if validate_sleep_session(session.clone()).is_ok() {
             out.sleep_sessions.push(session);
         } else {
@@ -1931,7 +3193,11 @@ fn finish_workout(out: &mut AppleHealthImport, w: &WorkoutBuilder) {
                 end_at: None,
                 value: v,
                 value2: None,
-                unit: if unit.is_empty() { "kcal".to_string() } else { unit.to_string() },
+                unit: if unit.is_empty() {
+                    "kcal".to_string()
+                } else {
+                    unit.to_string()
+                },
                 source: String::new(),
                 external_id: None,
                 note: String::new(),
@@ -1942,15 +3208,26 @@ fn finish_workout(out: &mut AppleHealthImport, w: &WorkoutBuilder) {
     }
     let workout = HealthWorkout {
         id: String::new(),
-        activity_type: if activity_type.is_empty() { "workout".to_string() } else { activity_type },
+        activity_type: if activity_type.is_empty() {
+            "workout".to_string()
+        } else {
+            activity_type
+        },
         start_at: start_at.clone(),
         end_at,
         source: source.clone(),
-        external_id: Some(format!("apple:workout:{}:{}:{}:{}", start_at, end_at_unused(&w.attrs), source, attr(&w.attrs, "workoutActivityType"))),
+        external_id: Some(format!(
+            "apple:workout:{}:{}:{}:{}",
+            start_at,
+            end_at_unused(&w.attrs),
+            source,
+            attr(&w.attrs, "workoutActivityType")
+        )),
         energy_kcal,
         distance_m,
         avg_heart_rate_bpm: w.avg_hr,
         max_heart_rate_bpm: w.max_hr,
+        rpe: None,
         note: String::new(),
     };
     match validate_workout(workout) {
@@ -1986,16 +3263,43 @@ mod tests {
 
     #[test]
     fn kind_mappings_apple_healthconnect_huawei() {
-        assert_eq!(kind_from_external("apple", "HKQuantityTypeIdentifierStepCount"), Some(Steps));
+        assert_eq!(
+            kind_from_external("apple", "HKQuantityTypeIdentifierStepCount"),
+            Some(Steps)
+        );
         assert_eq!(kind_from_external("apple", "StepCount"), Some(Steps));
-        assert_eq!(kind_from_external("apple", "HKQuantityTypeIdentifierOxygenSaturation"), Some(OxygenSaturation));
-        assert_eq!(kind_from_external("health_connect", "StepsRecord"), Some(Steps));
-        assert_eq!(kind_from_external("health_connect", "HeartRateVariabilityRmssdRecord"), Some(HrvRmssd));
-        assert_eq!(kind_from_external("huawei", "com.huawei.continuous.steps.delta"), Some(Steps));
-        assert_eq!(kind_from_external("huawei", "BLOOD_PRESSURE"), Some(BloodPressure));
-        assert_eq!(kind_from_external("apple", "HKQuantityTypeIdentifierNoSuchThing"), None);
-        assert_eq!(HealthKind::from_canonical("heart_rate_bpm"), Some(HeartRate));
-        assert_eq!(HealthKind::from_canonical("blood_pressure_mmhg"), Some(BloodPressure));
+        assert_eq!(
+            kind_from_external("apple", "HKQuantityTypeIdentifierOxygenSaturation"),
+            Some(OxygenSaturation)
+        );
+        assert_eq!(
+            kind_from_external("health_connect", "StepsRecord"),
+            Some(Steps)
+        );
+        assert_eq!(
+            kind_from_external("health_connect", "HeartRateVariabilityRmssdRecord"),
+            Some(HrvRmssd)
+        );
+        assert_eq!(
+            kind_from_external("huawei", "com.huawei.continuous.steps.delta"),
+            Some(Steps)
+        );
+        assert_eq!(
+            kind_from_external("huawei", "BLOOD_PRESSURE"),
+            Some(BloodPressure)
+        );
+        assert_eq!(
+            kind_from_external("apple", "HKQuantityTypeIdentifierNoSuchThing"),
+            None
+        );
+        assert_eq!(
+            HealthKind::from_canonical("heart_rate_bpm"),
+            Some(HeartRate)
+        );
+        assert_eq!(
+            HealthKind::from_canonical("blood_pressure_mmhg"),
+            Some(BloodPressure)
+        );
         assert_eq!(HealthKind::from_canonical("body_mass_kg"), Some(BodyMass));
     }
 
@@ -2007,14 +3311,19 @@ mod tests {
         assert!((w.value - 69.853).abs() < 0.01, "{}", w.value);
         let g = validate_sample(smp(BloodGlucose, "2026-12-30T08:00:00Z", 90.0, "mg/dL")).unwrap();
         assert!((g.value - 5.0).abs() < 0.01, "{}", g.value);
-        let t = validate_sample(smp(BodyTemperature, "2026-12-30T08:00:00Z", 98.6, "degF")).unwrap();
+        let t =
+            validate_sample(smp(BodyTemperature, "2026-12-30T08:00:00Z", 98.6, "degF")).unwrap();
         assert!((t.value - 37.0).abs() < 0.01, "{}", t.value);
         let o = validate_sample(smp(OxygenSaturation, "2026-12-30T08:00:00Z", 0.97, "%")).unwrap();
         assert!((o.value - 97.0).abs() < 0.01, "{}", o.value);
         let mut bp = smp(BloodPressure, "2026-12-30T08:00:00Z", 16.0, "kPa");
         bp.value2 = Some(10.7);
         let bp = validate_sample(bp).unwrap();
-        assert!((bp.value - 120.0).abs() < 0.1 && (bp.value2.unwrap() - 80.3).abs() < 0.1, "{:?}", bp);
+        assert!(
+            (bp.value - 120.0).abs() < 0.1 && (bp.value2.unwrap() - 80.3).abs() < 0.1,
+            "{:?}",
+            bp
+        );
         let e = validate_sample(smp(ActiveEnergy, "2026-12-30T08:00:00Z", 418.4, "kJ")).unwrap();
         assert!((e.value - 100.0).abs() < 0.01, "{}", e.value);
         assert!(validate_sample(smp(Distance, "2026-12-30T08:00:00Z", 1.0, "furlongs")).is_err());
@@ -2022,8 +3331,12 @@ mod tests {
 
     #[test]
     fn validation_rejects_out_of_range() {
-        assert!(validate_sample(smp(HeartRate, "2026-12-30T08:00:00Z", 999.0, "count/min")).is_err());
-        assert!(validate_sample(smp(OxygenSaturation, "2026-12-30T08:00:00Z", 140.0, "%")).is_err());
+        assert!(
+            validate_sample(smp(HeartRate, "2026-12-30T08:00:00Z", 999.0, "count/min")).is_err()
+        );
+        assert!(
+            validate_sample(smp(OxygenSaturation, "2026-12-30T08:00:00Z", 140.0, "%")).is_err()
+        );
         assert!(validate_sample(smp(Steps, "not-a-date", 100.0, "count")).is_err());
         assert!(validate_sample(smp(Steps, "2026-12-30T08:00:00Z", -5.0, "count")).is_err());
         let mut bp = smp(BloodPressure, "2026-12-30T08:00:00Z", 80.0, "mmHg");
@@ -2047,8 +3360,14 @@ mod tests {
         let day = day_summary(&samples, &[], &[], "2026-12-30");
         assert_eq!(day.steps, Some(3500.0));
         assert_eq!(day.heart_rate_avg_bpm, Some(90.0));
-        assert_eq!(daily_series(&samples, Steps), vec![("2026-12-30".to_string(), 3500.0)]);
-        assert_eq!(daily_series(&samples, HeartRate), vec![("2026-12-30".to_string(), 90.0)]);
+        assert_eq!(
+            daily_series(&samples, Steps),
+            vec![("2026-12-30".to_string(), 3500.0)]
+        );
+        assert_eq!(
+            daily_series(&samples, HeartRate),
+            vec![("2026-12-30".to_string(), 90.0)]
+        );
     }
 
     #[test]
@@ -2058,7 +3377,9 @@ mod tests {
         for n in 0..500 {
             let date = add_days("2026-12-30", -(n as i64)).unwrap();
             let v = if n < 90 { 150.0 } else { 100.0 };
-            samples.push(validate_sample(smp(Steps, &format!("{}T08:00:00Z", date), v, "count")).unwrap());
+            samples.push(
+                validate_sample(smp(Steps, &format!("{}T08:00:00Z", date), v, "count")).unwrap(),
+            );
         }
         let t = trend_for_kind(&samples, Steps, Some("2026-12-30"));
         assert_eq!(t.recent_days, 90);
@@ -2075,11 +3396,31 @@ mod tests {
             start_at: "2026-12-29T23:00:00Z".to_string(),
             end_at: "2026-12-30T07:00:00Z".to_string(),
             stages: vec![
-                SleepStage { stage: SleepStageKind::InBed, start_at: "2026-12-29T23:00:00Z".into(), end_at: "2026-12-30T07:00:00Z".into() },
-                SleepStage { stage: SleepStageKind::Core, start_at: "2026-12-29T23:10:00Z".into(), end_at: "2026-12-30T03:10:00Z".into() },
-                SleepStage { stage: SleepStageKind::Deep, start_at: "2026-12-30T03:10:00Z".into(), end_at: "2026-12-30T05:10:00Z".into() },
-                SleepStage { stage: SleepStageKind::Rem, start_at: "2026-12-30T05:10:00Z".into(), end_at: "2026-12-30T06:10:00Z".into() },
-                SleepStage { stage: SleepStageKind::Awake, start_at: "2026-12-30T06:10:00Z".into(), end_at: "2026-12-30T06:30:00Z".into() },
+                SleepStage {
+                    stage: SleepStageKind::InBed,
+                    start_at: "2026-12-29T23:00:00Z".into(),
+                    end_at: "2026-12-30T07:00:00Z".into(),
+                },
+                SleepStage {
+                    stage: SleepStageKind::Core,
+                    start_at: "2026-12-29T23:10:00Z".into(),
+                    end_at: "2026-12-30T03:10:00Z".into(),
+                },
+                SleepStage {
+                    stage: SleepStageKind::Deep,
+                    start_at: "2026-12-30T03:10:00Z".into(),
+                    end_at: "2026-12-30T05:10:00Z".into(),
+                },
+                SleepStage {
+                    stage: SleepStageKind::Rem,
+                    start_at: "2026-12-30T05:10:00Z".into(),
+                    end_at: "2026-12-30T06:10:00Z".into(),
+                },
+                SleepStage {
+                    stage: SleepStageKind::Awake,
+                    start_at: "2026-12-30T06:10:00Z".into(),
+                    end_at: "2026-12-30T06:30:00Z".into(),
+                },
             ],
             source: "watch".to_string(),
             is_nap: false,
@@ -2091,7 +3432,10 @@ mod tests {
         assert_eq!(s.rem_minutes(), 60.0);
         assert!((s.efficiency().unwrap() - 0.875).abs() < 0.001);
         assert!(validate_sleep_session(s.clone()).is_ok());
-        let bad = SleepSession { end_at: "2026-12-29T22:00:00Z".into(), ..s };
+        let bad = SleepSession {
+            end_at: "2026-12-29T22:00:00Z".into(),
+            ..s
+        };
         assert!(validate_sleep_session(bad).is_err());
     }
 
@@ -2122,7 +3466,10 @@ mod tests {
         let c = validate_characteristics(c).unwrap();
         assert_eq!(c.blood_type.as_deref(), Some("O+"));
         assert_eq!(c.biological_sex.as_deref(), Some("male"));
-        let bad = HealthCharacteristics { blood_type: Some("Z+".into()), ..Default::default() };
+        let bad = HealthCharacteristics {
+            blood_type: Some("Z+".into()),
+            ..Default::default()
+        };
         assert!(validate_characteristics(bad).is_err());
     }
 
@@ -2148,10 +3495,23 @@ mod tests {
 </HealthData>"#;
         let parsed = parse_apple_health_xml(xml);
         // steps, heart rate, spo2(fraction->97), blood pressure pair = 4 samples
-        assert_eq!(parsed.samples.len(), 4, "{:?}", parsed.samples.iter().map(|s| s.kind).collect::<Vec<_>>());
-        let spo2 = parsed.samples.iter().find(|s| s.kind == OxygenSaturation).unwrap();
+        assert_eq!(
+            parsed.samples.len(),
+            4,
+            "{:?}",
+            parsed.samples.iter().map(|s| s.kind).collect::<Vec<_>>()
+        );
+        let spo2 = parsed
+            .samples
+            .iter()
+            .find(|s| s.kind == OxygenSaturation)
+            .unwrap();
         assert!((spo2.value - 97.0).abs() < 0.01, "{}", spo2.value);
-        let bp = parsed.samples.iter().find(|s| s.kind == BloodPressure).unwrap();
+        let bp = parsed
+            .samples
+            .iter()
+            .find(|s| s.kind == BloodPressure)
+            .unwrap();
         assert_eq!((bp.value, bp.value2), (118.0, Some(76.0)));
         assert_eq!(parsed.sleep_sessions.len(), 1);
         assert_eq!(parsed.sleep_sessions[0].asleep_minutes(), 475.0);
@@ -2165,18 +3525,37 @@ mod tests {
         assert_eq!(parsed.activity_summaries[0].move_kcal, 450.0);
         assert_eq!(parsed.activity_summaries[0].exercise_min, 38.0);
         assert_eq!(parsed.activity_summaries[0].stand_hours, 9.0);
-        assert_eq!(parsed.skipped_types.get("HKQuantityTypeIdentifierMadeUpThing"), Some(&1));
+        assert_eq!(
+            parsed
+                .skipped_types
+                .get("HKQuantityTypeIdentifierMadeUpThing"),
+            Some(&1)
+        );
         // Deterministic dedup: parsing again yields identical external ids.
         let again = parse_apple_health_xml(xml);
-        let ids_a: Vec<_> = parsed.samples.iter().filter_map(|s| s.external_id.clone()).collect();
-        let ids_b: Vec<_> = again.samples.iter().filter_map(|s| s.external_id.clone()).collect();
+        let ids_a: Vec<_> = parsed
+            .samples
+            .iter()
+            .filter_map(|s| s.external_id.clone())
+            .collect();
+        let ids_b: Vec<_> = again
+            .samples
+            .iter()
+            .filter_map(|s| s.external_id.clone())
+            .collect();
         assert_eq!(ids_a, ids_b);
     }
 
     #[test]
     fn apple_dates_and_workout_names() {
-        assert_eq!(apple_date_to_iso("2026-08-04 08:12:31 -0400"), "2026-08-04T08:12:31-04:00");
+        assert_eq!(
+            apple_date_to_iso("2026-08-04 08:12:31 -0400"),
+            "2026-08-04T08:12:31-04:00"
+        );
         assert_eq!(canonical_activity_type("HKWorkoutActivityTypeYoga"), "yoga");
-        assert_eq!(canonical_activity_type("traditionalStrengthTraining"), "traditional_strength_training");
+        assert_eq!(
+            canonical_activity_type("traditionalStrengthTraining"),
+            "traditional_strength_training"
+        );
     }
 }

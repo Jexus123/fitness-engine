@@ -27,7 +27,13 @@ fn ex(id: &str, name: &str, reps: u32, sets: u32, rest_sec: u32) -> ExerciseEntr
     ExerciseEntry {
         exercise_id: id.to_string(),
         name: name.to_string(),
-        sets: (0..sets).map(|_| WorkoutSet::working(0.0, reps)).map(|mut s| { s.weight_kg = None; s }).collect(),
+        sets: (0..sets)
+            .map(|_| WorkoutSet::working(0.0, reps))
+            .map(|mut s| {
+                s.weight_kg = None;
+                s
+            })
+            .collect(),
         rest_sec: Some(rest_sec),
     }
 }
@@ -54,7 +60,11 @@ fn timed(id: &str, name: &str, duration_sec: u32, sets: u32) -> ExerciseEntry {
 }
 
 fn day(title: &str, weekday: u8, exercises: Vec<ExerciseEntry>) -> RoutineDay {
-    RoutineDay { title: title.to_string(), weekday: Some(weekday), exercises }
+    RoutineDay {
+        title: title.to_string(),
+        weekday: Some(weekday),
+        exercises,
+    }
 }
 
 /// The starter routine library. Weights are left blank for guided
@@ -189,7 +199,12 @@ impl StarterRoutine {
 }
 
 /// Build a session from a starter routine by id.
-pub fn routine_session(routine_id: &str, day_index: usize, date: &str, id: impl Into<String>) -> Option<Session> {
+pub fn routine_session(
+    routine_id: &str,
+    day_index: usize,
+    date: &str,
+    id: impl Into<String>,
+) -> Option<Session> {
     starter_routine(routine_id)?.session(day_index, date, id)
 }
 
@@ -203,7 +218,11 @@ mod tests {
         let routines = starter_routines();
         assert!(routines.len() >= 4);
         for expected in ["push-pull-legs", "upper-lower", "full-body", "five-by-five"] {
-            assert!(routines.iter().any(|r| r.id == expected), "missing {}", expected);
+            assert!(
+                routines.iter().any(|r| r.id == expected),
+                "missing {}",
+                expected
+            );
         }
         let cat = seed_catalog();
         for r in &routines {
@@ -223,7 +242,11 @@ mod tests {
         }
         // 5x5 really is five sets of five.
         let f = starter_routine("five-by-five").expect("5x5");
-        let squat = f.days[0].exercises.iter().find(|e| e.exercise_id == "squat").expect("squat");
+        let squat = f.days[0]
+            .exercises
+            .iter()
+            .find(|e| e.exercise_id == "squat")
+            .expect("squat");
         assert_eq!(squat.sets.len(), 5);
         assert!(squat.sets.iter().all(|s| s.reps == Some(5)));
     }

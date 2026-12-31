@@ -41,7 +41,12 @@ pub fn volume_landmarks(muscle: Muscle) -> VolumeLandmarks {
         Muscle::Adductors | Muscle::Neck => (4, 8, 12),
         Muscle::FullBody | Muscle::Cardio | Muscle::Other => (0, 0, 0),
     };
-    VolumeLandmarks { muscle, mev, mav, mrv }
+    VolumeLandmarks {
+        muscle,
+        mev,
+        mav,
+        mrv,
+    }
 }
 
 pub fn all_landmarks() -> Vec<VolumeLandmarks> {
@@ -181,7 +186,9 @@ fn pick_exercises<'a>(
 fn compound_score(name: &str) -> i32 {
     let n = name.to_lowercase();
     let mut s = 0;
-    for kw in ["squat", "deadlift", "press", "row", "pull-up", "pullup", "thrust", "dip", "lunge"] {
+    for kw in [
+        "squat", "deadlift", "press", "row", "pull-up", "pullup", "thrust", "dip", "lunge",
+    ] {
         if n.contains(kw) {
             s += 1;
         }
@@ -221,7 +228,11 @@ pub fn generate_plan(catalog: &[Exercise], req: &PlanRequest) -> GeneratedPlan {
             for ex in picks {
                 let sets: Vec<WorkoutSet> = (0..sets_per_exercise)
                     .map(|_| WorkoutSet {
-                        weight_kg: if ex.equipment == Equipment::BodyWeight { None } else { Some(0.0) },
+                        weight_kg: if ex.equipment == Equipment::BodyWeight {
+                            None
+                        } else {
+                            Some(0.0)
+                        },
                         reps: Some(target_reps),
                         duration_sec: None,
                         distance_m: None,
@@ -305,7 +316,17 @@ pub fn muscle_load(session: &Session, catalog: &[Exercise]) -> Vec<(Muscle, u32,
     let total: u32 = counts.values().sum();
     let mut out: Vec<(Muscle, u32, f64)> = counts
         .into_iter()
-        .map(|(m, c)| (m, c, if total > 0 { c as f64 / total as f64 } else { 0.0 }))
+        .map(|(m, c)| {
+            (
+                m,
+                c,
+                if total > 0 {
+                    c as f64 / total as f64
+                } else {
+                    0.0
+                },
+            )
+        })
         .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1));
     out
@@ -344,7 +365,11 @@ pub struct GuidedSession {
 impl GuidedSession {
     pub fn new(session: Session) -> Self {
         let order = session.ordered_locations();
-        GuidedSession { session, order, index: 0 }
+        GuidedSession {
+            session,
+            order,
+            index: 0,
+        }
     }
 
     pub fn autofill_from_history(&mut self, history: &[Session]) {
@@ -362,7 +387,8 @@ impl GuidedSession {
             .collect();
         for b in &mut self.session.blocks {
             for e in &mut b.exercises {
-                let Some((_, Some((w, r)))) = fills.iter().find(|(id, _)| id == &e.exercise_id) else {
+                let Some((_, Some((w, r)))) = fills.iter().find(|(id, _)| id == &e.exercise_id)
+                else {
                     continue;
                 };
                 for set in e.sets.iter_mut() {
@@ -392,12 +418,21 @@ impl GuidedSession {
     }
 
     /// Mark the current set done (optionally recording its weight/reps) and advance.
-    pub fn complete_current(&mut self, weight_kg: Option<f64>, reps: Option<u32>) -> Option<SetLocation> {
+    pub fn complete_current(
+        &mut self,
+        weight_kg: Option<f64>,
+        reps: Option<u32>,
+    ) -> Option<SetLocation> {
         self.complete_current_full(weight_kg, reps, None)
     }
 
     /// Mark the current set done, recording weight/reps/RIR, and advance.
-    pub fn complete_current_full(&mut self, weight_kg: Option<f64>, reps: Option<u32>, rir: Option<f64>) -> Option<SetLocation> {
+    pub fn complete_current_full(
+        &mut self,
+        weight_kg: Option<f64>,
+        reps: Option<u32>,
+        rir: Option<f64>,
+    ) -> Option<SetLocation> {
         let loc = self.current()?;
         if let Some(set) = self.session.get_set_mut(loc) {
             set.done = true;
@@ -477,8 +512,16 @@ mod tests {
         for s in &plan.sessions {
             for b in &s.blocks {
                 for e in &b.exercises {
-                    let ex = cat.iter().find(|c| c.id == e.exercise_id).expect("in catalog");
-                    assert_eq!(ex.equipment, Equipment::BodyWeight, "{} is not bodyweight", ex.name);
+                    let ex = cat
+                        .iter()
+                        .find(|c| c.id == e.exercise_id)
+                        .expect("in catalog");
+                    assert_eq!(
+                        ex.equipment,
+                        Equipment::BodyWeight,
+                        "{} is not bodyweight",
+                        ex.name
+                    );
                 }
             }
         }
@@ -507,7 +550,12 @@ mod tests {
         let cat = seed_catalog();
         let mut prev = Session::new("p", "Prev", "2026-12-23");
         let b = prev.add_block("Main", ExecutionMode::Sequential);
-        prev.add_exercise(b, "bench-press", "Bench Press", vec![WorkoutSet::working(80.0, 8)]);
+        prev.add_exercise(
+            b,
+            "bench-press",
+            "Bench Press",
+            vec![WorkoutSet::working(80.0, 8)],
+        );
         let mut cur = Session::new("c", "Today", "2026-12-30");
         let b = cur.add_block("Main", ExecutionMode::Sequential);
         cur.add_exercise(
@@ -515,14 +563,27 @@ mod tests {
             "bench-press",
             "Bench Press",
             vec![
-                WorkoutSet { weight_kg: None, reps: Some(8), duration_sec: None, distance_m: None, rpe: None, rir: None, kind: crate::model::SetKind::Working, done: false, notes: String::new() },
+                WorkoutSet {
+                    weight_kg: None,
+                    reps: Some(8),
+                    duration_sec: None,
+                    distance_m: None,
+                    rpe: None,
+                    rir: None,
+                    kind: crate::model::SetKind::Working,
+                    done: false,
+                    notes: String::new(),
+                },
                 WorkoutSet::working(0.0, 8),
             ],
         );
         let mut guided = GuidedSession::new(cur);
         guided.autofill_from_history(&[prev.clone()]);
         let first = guided.current().expect("first set");
-        assert_eq!(guided.session.get_set(first).expect("set").weight_kg, Some(80.0));
+        assert_eq!(
+            guided.session.get_set(first).expect("set").weight_kg,
+            Some(80.0)
+        );
         guided.complete_current(Some(82.5), Some(8));
         guided.complete_current(None, None);
         assert!(guided.is_finished());
@@ -537,7 +598,12 @@ mod tests {
     fn guided_skip_rir_and_snapshot() {
         let mut cur = Session::new("c", "Today", "2026-12-30");
         let b = cur.add_block("Main", ExecutionMode::Sequential);
-        cur.add_exercise(b, "bench-press", "Bench Press", vec![WorkoutSet::working(80.0, 8), WorkoutSet::working(80.0, 8)]);
+        cur.add_exercise(
+            b,
+            "bench-press",
+            "Bench Press",
+            vec![WorkoutSet::working(80.0, 8), WorkoutSet::working(80.0, 8)],
+        );
         cur.blocks[b].exercises[0].rest_sec = Some(120);
         let mut guided = GuidedSession::new(cur);
         let snap = guided.snapshot();
@@ -546,9 +612,27 @@ mod tests {
         assert_eq!(snap["current"]["rest_sec"], 120);
         assert_eq!(snap["current"]["set_number"], 1);
         guided.skip_current();
-        assert_eq!(guided.session.get_set(SetLocation { block: 0, exercise: 0, set: 0 }).expect("set").done, false);
+        assert_eq!(
+            guided
+                .session
+                .get_set(SetLocation {
+                    block: 0,
+                    exercise: 0,
+                    set: 0
+                })
+                .expect("set")
+                .done,
+            false
+        );
         guided.complete_current_full(Some(82.5), Some(7), Some(1.0));
-        let set = guided.session.get_set(SetLocation { block: 0, exercise: 0, set: 1 }).expect("set");
+        let set = guided
+            .session
+            .get_set(SetLocation {
+                block: 0,
+                exercise: 0,
+                set: 1,
+            })
+            .expect("set");
         assert!(set.done);
         assert_eq!(set.rir, Some(1.0));
         assert!(guided.is_finished());

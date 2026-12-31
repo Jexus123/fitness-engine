@@ -2,32 +2,51 @@ use crate::model::{Muscle, Session};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Epley estimated one-rep max.
-pub fn epley_1rm(weight_kg: f64, reps: u32) -> f64 {
-    if reps <= 1 {
-        return weight_kg;
+/// Why an estimated 1RM can be missing: outside a formula's valid rep range
+/// the estimate is not meaningful, so callers show this instead of a number.
+pub const ONE_RM_TOO_MANY_REPS_NOTE: &str = "too many reps to estimate";
+
+/// Epley estimated one-rep max: w * (1 + r/30), valid for 2..=12 reps.
+/// A single rep is the weight itself; anything else returns None.
+pub fn epley_1rm(weight_kg: f64, reps: u32) -> Option<f64> {
+    match reps {
+        1 => Some(weight_kg),
+        2..=12 => Some(weight_kg * (1.0 + reps as f64 / 30.0)),
+        _ => None,
     }
-    weight_kg * (1.0 + reps as f64 / 30.0)
 }
 
-/// Brzycki estimated one-rep max.
-pub fn brzycki_1rm(weight_kg: f64, reps: u32) -> f64 {
-    if reps <= 1 {
-        return weight_kg;
+/// Brzycki estimated one-rep max: w * 36 / (37 - r), valid for 2..=10 reps.
+/// A single rep is the weight itself; anything else returns None.
+pub fn brzycki_1rm(weight_kg: f64, reps: u32) -> Option<f64> {
+    match reps {
+        1 => Some(weight_kg),
+        2..=10 => Some(weight_kg * 36.0 / (37.0 - reps as f64)),
+        _ => None,
     }
-    weight_kg / (1.0278 - 0.0278 * reps as f64).max(0.05)
 }
 
 pub fn plate_calculator(target_kg: f64, bar_kg: f64) -> Result<Vec<(f64, f64)>, String> {
-    plate_calculator_unit(target_kg, bar_kg, &[25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25, 0.5])
+    plate_calculator_unit(
+        target_kg,
+        bar_kg,
+        &[25.0, 20.0, 15.0, 10.0, 5.0, 2.5, 1.25, 0.5],
+    )
 }
 
 /// Plates per side for a target load. Returns (plate_kg, count_per_side)
 /// pairs, largest first. Errors when the load is below the bar or cannot
 /// be made exactly with standard plates.
-pub fn plate_calculator_unit(target_kg: f64, bar_kg: f64, plates: &[f64]) -> Result<Vec<(f64, f64)>, String> {
+pub fn plate_calculator_unit(
+    target_kg: f64,
+    bar_kg: f64,
+    plates: &[f64],
+) -> Result<Vec<(f64, f64)>, String> {
     if target_kg < bar_kg {
-        return Err(format!("target {:.2}kg is below the {:.2}kg bar", target_kg, bar_kg));
+        return Err(format!(
+            "target {:.2}kg is below the {:.2}kg bar",
+            target_kg, bar_kg
+        ));
     }
     let mut remaining = (target_kg - bar_kg) / 2.0;
     let mut out: Vec<(f64, f64)> = Vec::new();
@@ -42,7 +61,10 @@ pub fn plate_calculator_unit(target_kg: f64, bar_kg: f64, plates: &[f64]) -> Res
         }
     }
     if remaining.abs() > 0.005 {
-        return Err(format!("cannot load {:.2}kg exactly; {:.2}kg per side left over", target_kg, remaining));
+        return Err(format!(
+            "cannot load {:.2}kg exactly; {:.2}kg per side left over",
+            target_kg, remaining
+        ));
     }
     Ok(out)
 }
@@ -51,7 +73,12 @@ pub fn plate_calculator_unit(target_kg: f64, bar_kg: f64, plates: &[f64]) -> Res
 pub fn warmup_sets(working_weight_kg: f64) -> Vec<(u32, f64)> {
     [40u32, 60, 75, 90]
         .iter()
-        .map(|&pct| (pct, (working_weight_kg * pct as f64 / 100.0 * 2.0).round() / 2.0))
+        .map(|&pct| {
+            (
+                pct,
+                (working_weight_kg * pct as f64 / 100.0 * 2.0).round() / 2.0,
+            )
+        })
         .collect()
 }
 
@@ -76,7 +103,7 @@ fn bests_for(sessions: &[Session]) -> BTreeMap<String, (f64, f64, f64)> {
                     }
                     let w = set.weight_kg.unwrap_or(0.0);
                     let reps = set.reps.unwrap_or(0);
-                    let est = epley_1rm(w, reps);
+                    let est = epley_1rm(w, reps).unwrap_or(w);
                     let ton = set.tonnage();
                     let entry = map.entry(e.exercise_id.clone()).or_insert((0.0, 0.0, 0.0));
                     if w > entry.0 {
@@ -114,16 +141,34 @@ pub fn detect_prs(previous_sessions: &[Session], candidate: &Session) -> Vec<PrR
                 }
                 let w = set.weight_kg.unwrap_or(0.0);
                 let reps = set.reps.unwrap_or(0);
-                let est = epley_1rm(w, reps);
+                let est = epley_1rm(w, reps).unwrap_or(w);
                 if w > pw {
-                    out.push(PrRecord { exercise_id: e.exercise_id.clone(), exercise_name: e.name.clone(), kind: "weight".into(), previous: pw, best: w });
+                    out.push(PrRecord {
+                        exercise_id: e.exercise_id.clone(),
+                        exercise_name: e.name.clone(),
+                        kind: "weight".into(),
+                        previous: pw,
+                        best: w,
+                    });
                 }
                 if est > pe && (w - pw).abs() > f64::EPSILON {
-                    out.push(PrRecord { exercise_id: e.exercise_id.clone(), exercise_name: e.name.clone(), kind: "estimated_1rm".into(), previous: pe, best: est });
+                    out.push(PrRecord {
+                        exercise_id: e.exercise_id.clone(),
+                        exercise_name: e.name.clone(),
+                        kind: "estimated_1rm".into(),
+                        previous: pe,
+                        best: est,
+                    });
                 }
                 let ton = set.tonnage();
                 if ton > pt && ton > 0.0 {
-                    out.push(PrRecord { exercise_id: e.exercise_id.clone(), exercise_name: e.name.clone(), kind: "set_volume".into(), previous: pt, best: ton });
+                    out.push(PrRecord {
+                        exercise_id: e.exercise_id.clone(),
+                        exercise_name: e.name.clone(),
+                        kind: "set_volume".into(),
+                        previous: pt,
+                        best: ton,
+                    });
                 }
             }
         }
@@ -216,18 +261,27 @@ pub fn progression_advice(
 ) -> ProgressionAdvice {
     let (bottom, top) = range;
     let jump = progression_jump(muscle);
-    let base = |next_weight_kg, next_reps, next_sets, add_sec, deload, explanation: String| ProgressionAdvice {
-        system,
-        next_weight_kg,
-        next_reps,
-        next_sets,
-        add_sec,
-        deload,
-        explanation,
+    let base = |next_weight_kg, next_reps, next_sets, add_sec, deload, explanation: String| {
+        ProgressionAdvice {
+            system,
+            next_weight_kg,
+            next_reps,
+            next_sets,
+            add_sec,
+            deload,
+            explanation,
+        }
     };
     if performed.is_empty() {
-        return base(Some(weight_kg), None, None, None, false,
-            "No sets logged yet - perform the lift inside the range, then progress. ".to_string() + system.explain());
+        return base(
+            Some(weight_kg),
+            None,
+            None,
+            None,
+            false,
+            "No sets logged yet - perform the lift inside the range, then progress. ".to_string()
+                + system.explain(),
+        );
     }
     let all_top = performed.iter().all(|&r| r >= top);
     let all_below = performed.iter().all(|&r| r < bottom);
@@ -235,11 +289,23 @@ pub fn progression_advice(
     match system {
         ProgressionSystem::Linear => {
             if all_top {
-                base(Some(weight_kg + jump), None, None, None, false,
-                    format!("Every set hit the top ({} reps): add {:.1}kg.", top, jump))
+                base(
+                    Some(weight_kg + jump),
+                    None,
+                    None,
+                    None,
+                    false,
+                    format!("Every set hit the top ({} reps): add {:.1}kg.", top, jump),
+                )
             } else if all_below {
-                base(Some(round_half(weight_kg * 0.95)), None, None, None, true,
-                    "Every set missed the bottom of the range: deload 5% and rebuild.".to_string())
+                base(
+                    Some(round_half(weight_kg * 0.95)),
+                    None,
+                    None,
+                    None,
+                    true,
+                    "Every set missed the bottom of the range: deload 5% and rebuild.".to_string(),
+                )
             } else {
                 base(Some(weight_kg), Some(bottom), None, None, false,
                     "Repeat the load and reach the bottom of the range on every set before adding weight.".to_string())
@@ -248,47 +314,128 @@ pub fn progression_advice(
         ProgressionSystem::Greyskull => {
             let amrap = *performed.last().unwrap_or(&0);
             if amrap >= top {
-                base(Some(weight_kg + jump), None, None, None, false,
-                    format!("AMRAP set reached {} reps: add {:.1}kg (Greyskull LP).", amrap, jump))
+                base(
+                    Some(weight_kg + jump),
+                    None,
+                    None,
+                    None,
+                    false,
+                    format!(
+                        "AMRAP set reached {} reps: add {:.1}kg (Greyskull LP).",
+                        amrap, jump
+                    ),
+                )
             } else if amrap < bottom {
-                base(Some(round_half(weight_kg * 0.90)), None, None, None, true,
-                    "AMRAP set fell below the bottom: reset 10% and build back up (Greyskull LP).".to_string())
+                base(
+                    Some(round_half(weight_kg * 0.90)),
+                    None,
+                    None,
+                    None,
+                    true,
+                    "AMRAP set fell below the bottom: reset 10% and build back up (Greyskull LP)."
+                        .to_string(),
+                )
             } else {
-                base(Some(weight_kg), None, None, None, false,
-                    "AMRAP set inside the range: keep the load and beat the last AMRAP.".to_string())
+                base(
+                    Some(weight_kg),
+                    None,
+                    None,
+                    None,
+                    false,
+                    "AMRAP set inside the range: keep the load and beat the last AMRAP."
+                        .to_string(),
+                )
             }
         }
         ProgressionSystem::Double => {
             if all_top {
-                base(Some(weight_kg + jump), None, None, None, false,
-                    format!("Every set reached the top ({} reps): add {:.1}kg.", top, jump))
+                base(
+                    Some(weight_kg + jump),
+                    None,
+                    None,
+                    None,
+                    false,
+                    format!(
+                        "Every set reached the top ({} reps): add {:.1}kg.",
+                        top, jump
+                    ),
+                )
             } else {
-                base(Some(weight_kg), Some((max_done + 1).min(top)), None, None, false,
-                    format!("Stay at {:.1}kg and build toward {} reps on every set.", weight_kg, top))
+                base(
+                    Some(weight_kg),
+                    Some((max_done + 1).min(top)),
+                    None,
+                    None,
+                    false,
+                    format!(
+                        "Stay at {:.1}kg and build toward {} reps on every set.",
+                        weight_kg, top
+                    ),
+                )
             }
         }
         ProgressionSystem::Triple => {
             if !all_top {
-                base(Some(weight_kg), Some((max_done + 1).min(top)), Some(current_sets.max(1)), None, false,
-                    format!("Build reps toward {} at {:.1}kg before adding sets or load.", top, weight_kg))
+                base(
+                    Some(weight_kg),
+                    Some((max_done + 1).min(top)),
+                    Some(current_sets.max(1)),
+                    None,
+                    false,
+                    format!(
+                        "Build reps toward {} at {:.1}kg before adding sets or load.",
+                        top, weight_kg
+                    ),
+                )
             } else if current_sets < 5 {
                 base(Some(weight_kg), Some(bottom), Some(current_sets + 1), None, false,
                     "Reps are built: add one set at the same load, back at the bottom of the range.".to_string())
             } else {
-                base(Some(weight_kg + jump), Some(bottom), Some(3), None, false,
-                    format!("Reps and sets are built: add {:.1}kg and restart the ladder.", jump))
+                base(
+                    Some(weight_kg + jump),
+                    Some(bottom),
+                    Some(3),
+                    None,
+                    false,
+                    format!(
+                        "Reps and sets are built: add {:.1}kg and restart the ladder.",
+                        jump
+                    ),
+                )
             }
         }
         ProgressionSystem::Time => {
             if all_top {
-                base(None, None, None, Some(5), false,
-                    format!("Every interval reached {}s: add 5 seconds next time.", top))
+                base(
+                    None,
+                    None,
+                    None,
+                    Some(5),
+                    false,
+                    format!("Every interval reached {}s: add 5 seconds next time.", top),
+                )
             } else if all_below {
-                base(None, None, None, Some(0), false,
-                    "Intervals are below the bottom of the range: hold the duration and build up.".to_string())
+                base(
+                    None,
+                    None,
+                    None,
+                    Some(0),
+                    false,
+                    "Intervals are below the bottom of the range: hold the duration and build up."
+                        .to_string(),
+                )
             } else {
-                base(None, None, None, Some(0), false,
-                    format!("Stay at this duration until every interval reaches {}s.", top))
+                base(
+                    None,
+                    None,
+                    None,
+                    Some(0),
+                    false,
+                    format!(
+                        "Stay at this duration until every interval reaches {}s.",
+                        top
+                    ),
+                )
             }
         }
     }
@@ -304,7 +451,11 @@ pub struct RestTimer {
 
 impl RestTimer {
     pub fn new(total_sec: u32) -> Self {
-        RestTimer { total_sec, remaining_sec: total_sec, running: false }
+        RestTimer {
+            total_sec,
+            remaining_sec: total_sec,
+            running: false,
+        }
     }
     pub fn start(&mut self) {
         self.running = true;
@@ -346,9 +497,18 @@ mod tests {
 
     #[test]
     fn one_rm_formulas() {
-        assert!((epley_1rm(100.0, 5) - 116.67).abs() < 0.1);
-        assert!((epley_1rm(100.0, 1) - 100.0).abs() < f64::EPSILON);
-        assert!(brzycki_1rm(100.0, 5) > 100.0);
+        assert!((epley_1rm(100.0, 5).unwrap() - 116.67).abs() < 0.1);
+        assert!((epley_1rm(100.0, 1).unwrap() - 100.0).abs() < f64::EPSILON);
+        assert!((brzycki_1rm(100.0, 5).unwrap() - 112.5).abs() < f64::EPSILON);
+        // valid-range edges (v0.10): above the range there is no estimate,
+        // never an inflated number (100kg x 40 must not become 2000kg).
+        assert!(epley_1rm(100.0, 12).is_some());
+        assert!(epley_1rm(100.0, 13).is_none());
+        assert!(brzycki_1rm(100.0, 10).is_some());
+        assert!(brzycki_1rm(100.0, 11).is_none());
+        assert!(epley_1rm(100.0, 40).is_none());
+        assert!(brzycki_1rm(100.0, 40).is_none());
+        assert!(epley_1rm(100.0, 0).is_none());
     }
 
     #[test]
@@ -356,7 +516,10 @@ mod tests {
         let plates = plate_calculator(100.0, 20.0).expect("loadable");
         assert_eq!(plates, vec![(25.0, 1.0), (15.0, 1.0)]);
         assert!(plate_calculator(10.0, 20.0).is_err());
-        assert_eq!(plate_calculator(61.0, 20.0).expect("loadable with 0.5 plates"), vec![(20.0, 1.0), (0.5, 1.0)]);
+        assert_eq!(
+            plate_calculator(61.0, 20.0).expect("loadable with 0.5 plates"),
+            vec![(20.0, 1.0), (0.5, 1.0)]
+        );
         assert!(plate_calculator(61.3, 20.0).is_err());
     }
 
@@ -398,7 +561,14 @@ mod tests {
         let a = progression_advice(Triple, Muscle::Back, 60.0, &[12, 12, 12], (8, 12), 3);
         assert_eq!(a.next_sets, Some(4));
         assert_eq!(a.next_weight_kg, Some(60.0));
-        let a = progression_advice(Triple, Muscle::Back, 60.0, &[12, 12, 12, 12, 12], (8, 12), 5);
+        let a = progression_advice(
+            Triple,
+            Muscle::Back,
+            60.0,
+            &[12, 12, 12, 12, 12],
+            (8, 12),
+            5,
+        );
         assert_eq!(a.next_weight_kg, Some(62.5));
         assert_eq!(a.next_sets, Some(3));
         // Time: add seconds.
@@ -424,7 +594,12 @@ mod tests {
     fn session_with(id: &str, exercise: &str, weight: f64, reps: u32, date: &str) -> Session {
         let mut s = Session::new(id, "Test", date);
         let b = s.add_block("Main", ExecutionMode::Sequential);
-        s.add_exercise(b, exercise, exercise, vec![WorkoutSet::working(weight, reps)]);
+        s.add_exercise(
+            b,
+            exercise,
+            exercise,
+            vec![WorkoutSet::working(weight, reps)],
+        );
         s
     }
 

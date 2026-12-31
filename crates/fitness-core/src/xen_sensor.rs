@@ -180,10 +180,17 @@ fn cap(
     SensorCapability {
         name: name.to_string(),
         available,
-        provider: if available { "hal".to_string() } else { "unavailable".to_string() },
+        provider: if available {
+            "hal".to_string()
+        } else {
+            "unavailable".to_string()
+        },
         synthetic_test_available: true,
         record_kind: record_kind.map(|s| s.to_string()),
-        health_kinds: health_kinds.iter().map(|k| k.as_str().to_string()).collect(),
+        health_kinds: health_kinds
+            .iter()
+            .map(|k| k.as_str().to_string())
+            .collect(),
         device_path: device_path.to_string(),
         note: note.to_string(),
     }
@@ -261,7 +268,14 @@ pub fn capability_report(probe: &XenHalProbe) -> XenCapabilityReport {
             "accelerometer_activity",
             probe.accelerometer,
             None,
-            &[Steps, Distance, ExerciseTime, StandTime, FlightsClimbed, ElevationGained],
+            &[
+                Steps,
+                Distance,
+                ExerciseTime,
+                StandTime,
+                FlightsClimbed,
+                ElevationGained,
+            ],
             "/dev/xen/accelerometer",
             "Accelerometer activity samples (steps, distance, exercise minutes)",
         ),
@@ -297,7 +311,11 @@ fn find_capability<'a>(
     report: &'a XenCapabilityReport,
     capability: &str,
 ) -> Result<&'a SensorCapability, String> {
-    let want = capability.trim().to_lowercase().replace('-', "_").replace(' ', "_");
+    let want = capability
+        .trim()
+        .to_lowercase()
+        .replace('-', "_")
+        .replace(' ', "_");
     if want.is_empty() {
         return Err("capability is required (see GET /api/xen/capabilities)".to_string());
     }
@@ -481,9 +499,15 @@ mod tests {
     fn empty_probe_reports_nothing_live_but_synthetic_available() {
         let r = no_sensor_report();
         assert!(!r.live_capture_available);
-        assert!(r.capabilities.iter().all(|c| !c.available && c.provider == "unavailable"));
+        assert!(r
+            .capabilities
+            .iter()
+            .all(|c| !c.available && c.provider == "unavailable"));
         assert!(r.capabilities.iter().all(|c| c.synthetic_test_available));
-        assert!(r.capabilities.iter().any(|c| c.name == "ecg" && c.record_kind.as_deref() == Some("ecg_waveform")));
+        assert!(r
+            .capabilities
+            .iter()
+            .any(|c| c.name == "ecg" && c.record_kind.as_deref() == Some("ecg_waveform")));
     }
 
     #[test]
@@ -494,15 +518,45 @@ mod tests {
         let r = capability_report(&p);
         assert!(r.live_capture_available);
         assert_eq!(r.device_model, "xen-one");
-        assert!(r.capabilities.iter().find(|c| c.name == "ppg_heart_rate").unwrap().available);
-        assert!(r.capabilities.iter().find(|c| c.name == "wrist_temperature").unwrap().available);
-        assert!(!r.capabilities.iter().find(|c| c.name == "ecg").unwrap().available);
+        assert!(
+            r.capabilities
+                .iter()
+                .find(|c| c.name == "ppg_heart_rate")
+                .unwrap()
+                .available
+        );
+        assert!(
+            r.capabilities
+                .iter()
+                .find(|c| c.name == "wrist_temperature")
+                .unwrap()
+                .available
+        );
+        assert!(
+            !r.capabilities
+                .iter()
+                .find(|c| c.name == "ecg")
+                .unwrap()
+                .available
+        );
         // BLE HR alone also enables heart-rate capability.
         let mut p2 = XenHalProbe::default();
         p2.ble_hr = true;
         let r2 = capability_report(&p2);
-        assert!(r2.capabilities.iter().find(|c| c.name == "ppg_heart_rate").unwrap().available);
-        assert!(!r2.capabilities.iter().find(|c| c.name == "ppg_derived").unwrap().available);
+        assert!(
+            r2.capabilities
+                .iter()
+                .find(|c| c.name == "ppg_heart_rate")
+                .unwrap()
+                .available
+        );
+        assert!(
+            !r2.capabilities
+                .iter()
+                .find(|c| c.name == "ppg_derived")
+                .unwrap()
+                .available
+        );
     }
 
     #[test]

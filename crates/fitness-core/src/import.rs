@@ -56,8 +56,11 @@ pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let header_line = lines.next().ok_or("empty csv")?;
     let headers = parse_csv_line(header_line);
-    let date_col = find_col(&headers, &["date", "start_time", "start", "day", "workout date"])
-        .ok_or("no date column")?;
+    let date_col = find_col(
+        &headers,
+        &["date", "start_time", "start", "day", "workout date"],
+    )
+    .ok_or("no date column")?;
     let workout_col = find_col(&headers, &["workout name", "workout", "title"]);
     let exercise_col = find_col(&headers, &["exercise name", "exercise_title", "exercise"])
         .ok_or("no exercise column")?;
@@ -84,7 +87,11 @@ pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
         };
         let title = {
             let t = get(workout_col);
-            if t.is_empty() { "Imported Workout".to_string() } else { t }
+            if t.is_empty() {
+                "Imported Workout".to_string()
+            } else {
+                t
+            }
         };
         let exercise = get(Some(exercise_col));
         if exercise.trim().is_empty() {
@@ -109,7 +116,9 @@ pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
         if !grouped.contains_key(&key) {
             order.push(key.clone());
         }
-        let entry = grouped.entry(key).or_insert_with(|| (date.clone(), title.clone(), Vec::new()));
+        let entry = grouped
+            .entry(key)
+            .or_insert_with(|| (date.clone(), title.clone(), Vec::new()));
         let pos = entry
             .2
             .iter()
@@ -124,13 +133,22 @@ pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
     let mut sessions = Vec::new();
     for (idx, key) in order.iter().enumerate() {
         let (date, title, exercises) = &grouped[key];
-        let mut session = Session::new(format!("import-{}-{}", date.replace('-', ""), slug(title)), title.clone(), date.clone());
+        let mut session = Session::new(
+            format!("import-{}-{}", date.replace('-', ""), slug(title)),
+            title.clone(),
+            date.clone(),
+        );
         let b = session.add_block("Imported", ExecutionMode::Sequential);
         let _ = idx;
         for (name, sets) in exercises {
             let mut sorted = sets.clone();
             sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            session.add_exercise(b, slug(name), name.clone(), sorted.into_iter().map(|(_, s)| s).collect());
+            session.add_exercise(
+                b,
+                slug(name),
+                name.clone(),
+                sorted.into_iter().map(|(_, s)| s).collect(),
+            );
         }
         sessions.push(session);
     }

@@ -68,7 +68,7 @@ pub async fn xen_capabilities_handler(
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     {
-        let conn = db.conn.lock().unwrap();
+        let conn = db.get();
         auth_user(&conn, &headers)?;
     }
     Ok(Json(json!(capability_report(&xen_probe()))))
@@ -122,7 +122,7 @@ pub async fn xen_sensor_collect_handler(
         id: p.id,
     };
     let record = make_sensor_record(&report, req).map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
-    let conn = db.conn.lock().unwrap();
+    let conn = db.get();
     let user = auth_user(&conn, &headers)?;
     let out = apply_sensor_batch(
         &conn,
@@ -168,8 +168,12 @@ pub async fn xen_health_sample_collect_handler(
     headers: HeaderMap,
     Json(p): Json<XenSampleCollectPayload>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let kind = HealthKind::from_canonical(&p.kind)
-        .ok_or_else(|| err(StatusCode::BAD_REQUEST, "unknown kind (see /api/health/types)"))?;
+    let kind = HealthKind::from_canonical(&p.kind).ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "unknown kind (see /api/health/types)",
+        )
+    })?;
     let report = capability_report(&xen_probe());
     let req = XenSampleRequest {
         capability: p.capability.unwrap_or_default(),
@@ -186,7 +190,7 @@ pub async fn xen_health_sample_collect_handler(
         id: p.id,
     };
     let sample = make_health_sample(&report, req).map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
-    let conn = db.conn.lock().unwrap();
+    let conn = db.get();
     let user = auth_user(&conn, &headers)?;
     let out = apply_sample_batch(
         &conn,
@@ -255,6 +259,9 @@ pub fn mcp_tools() -> Vec<Value> {
             obj(json!({"target_kg": {"type": "number"}, "weekly_rate_kg": {"type": "number"}})), true, false),
         tool("fitness.progress_summary", "Progress roll-up: rings trends, streak, awards, heatmap, muscle map, structural balance, 1RM data, body-weight stats.", obj(json!({})), true, false),
         tool("fitness.rings", "Activity rings for a date (default today).", obj(json!({"date": {"type": "string"}})), true, false),
+        tool("fitness.ring_goals_get", "Get the caller's per-user ring goals: base {move_kcal, exercise_min, stand_hours} plus optional by_weekday overrides (1=Mon..7=Sun).", obj(json!({})), true, false),
+        tool("fitness.health_zones", "Heart-rate zones: HRmax estimated by Tanaka (default) or HUNT formula from age (stored date of birth, or age arg), never 220-age; optional hr_max override wins; resting HR from the stored baseline; Karvonen bands on heart-rate reserve. Optional workout_id adds that workout's time-in-zone from stored HR samples. Args: age?, hr_max?, formula tanaka|hunt?, workout_id?, date?.",
+            obj(json!({"age": {"type": "number"}, "hr_max": {"type": "number"}, "formula": {"type": "string"}, "workout_id": {"type": "string"}, "date": {"type": "string"}})), true, false),
         tool("fitness.landmarks", "Volume landmarks (MEV/MAV/MRV) reference data.", obj(json!({})), true, false),
         tool("fitness.progression_advice", "Named progression advice (linear/greyskull/double/triple/time). Args: system, muscle, weight_kg, performed reps, range [lo,hi], sets.",
             obj(json!({"system": {"type": "string"}, "muscle": {"type": "string"}, "weight_kg": {"type": "number"}, "performed": {"type": "array", "items": {"type": "integer"}}, "range": {"type": "array"}, "sets": {"type": "integer"}})), true, false),
@@ -298,6 +305,8 @@ pub fn mcp_tools() -> Vec<Value> {
             obj(json!({"date": {"type": "string"}, "weight_kg": {"type": "number"}, "note": {"type": "string"}})), false, false),
         tool("fitness.activity_save", "Save one logged ring day. Args: date, move_kcal, exercise_min, stand_hours, steps.",
             obj(json!({"date": {"type": "string"}, "move_kcal": {"type": "number"}, "exercise_min": {"type": "number"}, "stand_hours": {"type": "number"}, "steps": {"type": "integer"}})), false, false),
+        tool("fitness.ring_goals_put", "Set the caller's per-user ring goals. Args: goals object {base: {move_kcal, exercise_min, stand_hours}, by_weekday?: {\"1\": {move_kcal, exercise_min, stand_hours}, ...}} with weekday keys 1=Mon..7=Sun.",
+            obj(json!({"goals": {"type": "object"}})), false, false),
         tool("fitness.health_samples_post", "Post health samples (batch, validated + deduped). Args: samples array, or one sample object, or sample object under 'sample'.",
             batch("sample", "samples", "HealthSample: kind (canonical, see health_types), start_at ISO, value, optional end_at/value2/unit/source/external_id/note/id"), false, false),
         tool("fitness.health_sample_delete", "Delete one health sample by id.", obj(id_prop.clone()), false, true),
@@ -417,6 +426,7 @@ async fn mcp_call(
         // ---------- catalogue / routines / plans ----------
         "fitness.catalog_list" => Ok(list_exercises(
             st!(),
+            hd!(),
             Query(ExerciseQuery {
                 q: opt_str(args, "q"),
                 muscle: opt_str(args, "muscle"),
@@ -425,9 +435,7 @@ async fn mcp_call(
         )
         .await
         .0),
-        "fitness.catalog_get" => {
-            jres(get_exercise(st!(), Path(need_id(args)?)).await)
-        }
+        "fitness.catalog_get" => jres(get_exercise(st!(), hd!(), Path(need_id(args)?)).await),
         "fitness.catalog_create" => {
             let ex: Exercise = typed(nested(args, "exercise"))?;
             jres(create_exercise(st!(), hd!(), Json(ex)).await)
@@ -508,7 +516,14 @@ async fn mcp_call(
         "fitness.session_get" => jres(get_session(st!(), hd!(), Path(need_id(args)?)).await),
         "fitness.session_save" => {
             let s: Session = typed(nested(args, "session"))?;
-            jres(save_session(st!(), hd!(), Json(s)).await)
+            let sid = s.id.trim().to_string();
+            if !sid.is_empty() && get_session(st!(), hd!(), Path(sid.clone())).await.is_ok() {
+                // The saved session already exists for this caller: update
+                // it (REST POST /api/sessions create-conflicts with 409).
+                jres(update_session(st!(), hd!(), Path(sid), Json(s)).await)
+            } else {
+                jres(save_session(st!(), hd!(), Json(s)).await)
+            }
         }
         "fitness.session_update" => {
             let id = need_id(args)?;
@@ -520,9 +535,7 @@ async fn mcp_call(
             let p: PatchSessionPayload = typed(args)?;
             jres(patch_session(st!(), hd!(), Path(id), Json(p)).await)
         }
-        "fitness.session_delete" => {
-            jres(delete_session(st!(), hd!(), Path(need_id(args)?)).await)
-        }
+        "fitness.session_delete" => jres(delete_session(st!(), hd!(), Path(need_id(args)?)).await),
         "fitness.guided_start" => {
             let s: Session = typed(nested(args, "session"))?;
             jres(guided_start(st!(), hd!(), Json(s)).await)
@@ -565,6 +578,25 @@ async fn mcp_call(
             )
             .await,
         ),
+        "fitness.ring_goals_get" => jres(get_ring_goals_handler(st!(), hd!()).await),
+        "fitness.ring_goals_put" => {
+            let g: WeeklyRingGoals = typed(nested(args, "goals"))?;
+            jres(put_ring_goals_handler(st!(), hd!(), Json(g)).await)
+        }
+        "fitness.health_zones" => jres(
+            health_zones_handler(
+                st!(),
+                hd!(),
+                Query(ZonesQuery {
+                    age: args.get("age").and_then(|v| v.as_f64()),
+                    hr_max: args.get("hr_max").and_then(|v| v.as_f64()),
+                    formula: opt_str(args, "formula"),
+                    workout_id: opt_str(args, "workout_id"),
+                    date: opt_str(args, "date"),
+                }),
+            )
+            .await,
+        ),
 
         // ---------- health core ----------
         "fitness.health_types" => Ok(health_types_handler().await.0),
@@ -576,8 +608,14 @@ async fn mcp_call(
                     kind: opt_str(args, "kind"),
                     from: opt_str(args, "from"),
                     to: opt_str(args, "to"),
-                    limit: args.get("limit").and_then(|v| v.as_u64()).map(|u| u as usize),
-                    offset: args.get("offset").and_then(|v| v.as_u64()).map(|u| u as usize),
+                    limit: args
+                        .get("limit")
+                        .and_then(|v| v.as_u64())
+                        .map(|u| u as usize),
+                    offset: args
+                        .get("offset")
+                        .and_then(|v| v.as_u64())
+                        .map(|u| u as usize),
                 }),
             )
             .await,
@@ -702,9 +740,9 @@ async fn mcp_call(
             jres(delete_health_dose(st!(), hd!(), Path(need_id(args)?)).await)
         }
         "fitness.labs_list" => jres(list_health_labs(st!(), hd!()).await),
-        "fitness.lab_create" => jres(
-            post_health_labs(st!(), hd!(), Json(batch_arg(args, "lab", "labs"))).await,
-        ),
+        "fitness.lab_create" => {
+            jres(post_health_labs(st!(), hd!(), Json(batch_arg(args, "lab", "labs"))).await)
+        }
         "fitness.lab_delete" => jres(delete_health_lab(st!(), hd!(), Path(need_id(args)?)).await),
         "fitness.sensor_records_list" => jres(list_health_sensor_records(st!(), hd!()).await),
         "fitness.sensor_record_create" => jres(
@@ -719,12 +757,10 @@ async fn mcp_call(
             jres(delete_health_sensor_record(st!(), hd!(), Path(need_id(args)?)).await)
         }
         "fitness.goals_list" => jres(list_health_goals(st!(), hd!()).await),
-        "fitness.goal_create" => jres(
-            post_health_goals(st!(), hd!(), Json(batch_arg(args, "goal", "goals"))).await,
-        ),
-        "fitness.goal_delete" => {
-            jres(delete_health_goal(st!(), hd!(), Path(need_id(args)?)).await)
-        },
+        "fitness.goal_create" => {
+            jres(post_health_goals(st!(), hd!(), Json(batch_arg(args, "goal", "goals"))).await)
+        }
+        "fitness.goal_delete" => jres(delete_health_goal(st!(), hd!(), Path(need_id(args)?)).await),
 
         // ---------- XEN adapter + export/import ----------
         "fitness.xen_capabilities" => jres(xen_capabilities_handler(st!(), hd!()).await),
@@ -763,7 +799,7 @@ pub async fn mcp_info_handler() -> Json<Value> {
     Json(json!({
         "name": "fitness-engine",
         "title": "XEN Fitness Engine",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "transport": "streamable-http (POST JSON-RPC 2.0 to /mcp)",
         "auth": "same session Bearer token / fitness_session cookie as the REST API; every tool is profile-scoped",
         "methods": ["initialize", "ping", "tools/list", "tools/call"],
@@ -779,7 +815,7 @@ pub async fn mcp_handler(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     // Auth enforced for every MCP method, same session tokens as REST.
     {
-        let conn = db.conn.lock().unwrap();
+        let conn = db.get();
         auth_user(&conn, &headers)?;
     }
     let id = req.get("id").cloned().unwrap_or(Value::Null);
@@ -789,9 +825,7 @@ pub async fn mcp_handler(
         .unwrap_or("")
         .to_string();
     let params = req.get("params").cloned().unwrap_or(Value::Null);
-    let ok = |result: Value| {
-        Json(json!({"jsonrpc": "2.0", "id": id, "result": result}))
-    };
+    let ok = |result: Value| Json(json!({"jsonrpc": "2.0", "id": id, "result": result}));
     match method.as_str() {
         "initialize" => {
             let protocol = params
@@ -802,7 +836,7 @@ pub async fn mcp_handler(
             Ok(ok(json!({
                 "protocolVersion": protocol,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "fitness-engine", "title": "XEN Fitness Engine", "version": "0.9.0"},
+                "serverInfo": {"name": "fitness-engine", "title": "XEN Fitness Engine", "version": "0.10.0"},
                 "instructions": "Profile-scoped fitness/health engine for the on-device XEN agent. Use tools/list for the catalogue; read tools (readOnlyHint) never mutate stored data, write tools do. Xen sensor collection goes through fitness.xen_sensor_collect / fitness.xen_health_sample_collect so provenance stays honest.",
             })))
         }

@@ -84,9 +84,13 @@ python3 - <<'PY'
 import json, glob, urllib.request
 files = sorted(glob.glob("path/to/your/openGym/catalogue/exercises/*.json"))
 payload = {"exercises": [json.load(open(f)) for f in files]}
+# the import endpoint requires auth: register/login first and send the
+# returned "token" as a Bearer header (or reuse the fitness_session cookie)
+token = "paste-your-session-token"
 req = urllib.request.Request("http://127.0.0.1:8080/api/catalog/import-opengym",
                              data=json.dumps(payload).encode(),
-                             headers={"Content-Type": "application/json"}, method="POST")
+                             headers={"Content-Type": "application/json",
+                                      "Authorization": f"Bearer {token}"}, method="POST")
 print(urllib.request.urlopen(req).read().decode())
 PY
 ```
@@ -108,6 +112,8 @@ PY
 - `GET /api/routines`, `GET /api/routines/{id}`, `POST /api/routines/{id}/session` — starter routines (PPL, Upper/Lower, Full Body, 5x5)
 - `GET|POST /api/body-weight?target_kg=&weekly_rate_kg=` — weigh-ins, stats and goal chart
 - `POST /api/activity`, `GET /api/rings?date=` — Apple-style daily rings
+- `GET|PUT /api/rings/goals` — per-user ring goals (base + day-of-week overrides), honoured by `/api/rings`, `/api/health/summary` and `/api/progress`
+- `GET /api/health/zones?age=&hr_max=&formula=tanaka|hunt&workout_id=` — heart-rate zones (Tanaka default HRmax, HUNT option, Karvonen bands; optional per-workout time-in-zone)
 - `GET /api/progress` — trends, streak, awards, heatmap, muscle map, structural balance, body weight
 - `GET /api/progress/heatmap|muscle-map|structural-balance`, `GET /api/progress/one-rm[/{exercise_id}]` — progress depth
 - `POST /api/progression/advice` — named progressions (linear/Greyskull/double/triple/time) with explanations

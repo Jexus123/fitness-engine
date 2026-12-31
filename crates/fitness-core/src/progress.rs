@@ -38,11 +38,16 @@ pub struct HeatCell {
 
 /// 365-day activity heatmap ending at `end_date` (inclusive), oldest first.
 /// Level combines logged move calories, exercise minutes and workout count.
-pub fn year_heatmap(activities: &[DayActivity], sessions: &[Session], end_date: &str) -> Vec<HeatCell> {
+pub fn year_heatmap(
+    activities: &[DayActivity],
+    sessions: &[Session],
+    end_date: &str,
+) -> Vec<HeatCell> {
     let Some(end) = date_to_day_number(end_date) else {
         return Vec::new();
     };
-    let act: BTreeMap<&str, &DayActivity> = activities.iter().map(|a| (a.date.as_str(), a)).collect();
+    let act: BTreeMap<&str, &DayActivity> =
+        activities.iter().map(|a| (a.date.as_str(), a)).collect();
     let mut workout_counts: BTreeMap<String, u32> = BTreeMap::new();
     for s in sessions {
         *workout_counts.entry(s.date.clone()).or_insert(0) += 1;
@@ -67,7 +72,13 @@ pub fn year_heatmap(activities: &[DayActivity], sessions: &[Session], end_date: 
             } else {
                 4
             };
-            HeatCell { date, level, move_kcal, exercise_min, workouts }
+            HeatCell {
+                date,
+                level,
+                move_kcal,
+                exercise_min,
+                workouts,
+            }
         })
         .collect()
 }
@@ -98,9 +109,8 @@ pub struct MuscleMap {
 /// Three-mode muscle map data (openGym-style): every landmark muscle is
 /// partitioned into volume / recovering / untrained relative to `today`.
 pub fn muscle_map(sessions: &[Session], catalog: &[Exercise], today: &str) -> MuscleMap {
-    let primary_of = |id: &str| -> Option<Muscle> {
-        catalog.iter().find(|e| e.id == id).map(|e| e.primary)
-    };
+    let primary_of =
+        |id: &str| -> Option<Muscle> { catalog.iter().find(|e| e.id == id).map(|e| e.primary) };
     let today_n = date_to_day_number(today);
     let mut volume = Vec::new();
     let mut recovering = Vec::new();
@@ -111,7 +121,9 @@ pub fn muscle_map(sessions: &[Session], catalog: &[Exercise], today: &str) -> Mu
         let mut sets_30d = 0u32;
         let mut last: Option<(i64, String)> = None;
         for s in sessions {
-            let Some(n) = date_to_day_number(&s.date) else { continue };
+            let Some(n) = date_to_day_number(&s.date) else {
+                continue;
+            };
             let Some(tn) = today_n else { continue };
             if n > tn {
                 continue;
@@ -146,15 +158,46 @@ pub fn muscle_map(sessions: &[Session], catalog: &[Exercise], today: &str) -> Mu
         let (entry, mode) = match days_since {
             Some(age) if age < 7 => {
                 let intensity = (sets_7d as f64 / mav).min(1.0);
-                (MuscleMapEntry { muscle, hard_sets_7d: sets_7d, hard_sets_30d: sets_30d, last_trained, days_since, intensity }, 0)
+                (
+                    MuscleMapEntry {
+                        muscle,
+                        hard_sets_7d: sets_7d,
+                        hard_sets_30d: sets_30d,
+                        last_trained,
+                        days_since,
+                        intensity,
+                    },
+                    0,
+                )
             }
             Some(age) if age <= 21 => {
-                let intensity = ((sets_30d as f64 / mav) * 0.5 * (1.0 - age as f64 / 28.0)).clamp(0.0, 1.0);
-                (MuscleMapEntry { muscle, hard_sets_7d: sets_7d, hard_sets_30d: sets_30d, last_trained, days_since, intensity }, 1)
+                let intensity =
+                    ((sets_30d as f64 / mav) * 0.5 * (1.0 - age as f64 / 28.0)).clamp(0.0, 1.0);
+                (
+                    MuscleMapEntry {
+                        muscle,
+                        hard_sets_7d: sets_7d,
+                        hard_sets_30d: sets_30d,
+                        last_trained,
+                        days_since,
+                        intensity,
+                    },
+                    1,
+                )
             }
             _ => {
                 let intensity = (sets_30d as f64 / mav * 0.25).min(1.0);
-                (MuscleMapEntry { muscle, hard_sets_7d: sets_7d, hard_sets_30d: sets_30d, last_trained, days_since, intensity }, 2)
+                (
+                    MuscleMapEntry {
+                        muscle,
+                        hard_sets_7d: sets_7d,
+                        hard_sets_30d: sets_30d,
+                        last_trained,
+                        days_since,
+                        intensity,
+                    },
+                    2,
+                )
             }
         };
         match mode {
@@ -163,7 +206,11 @@ pub fn muscle_map(sessions: &[Session], catalog: &[Exercise], today: &str) -> Mu
             _ => untrained.push(entry),
         }
     }
-    MuscleMap { volume, recovering, untrained }
+    MuscleMap {
+        volume,
+        recovering,
+        untrained,
+    }
 }
 
 // ---------- Estimated 1RM curves ----------
@@ -173,8 +220,8 @@ pub struct OneRmPoint {
     pub date: String,
     pub weight_kg: f64,
     pub reps: u32,
-    pub epley_kg: f64,
-    pub brzycki_kg: f64,
+    pub epley_kg: Option<f64>,
+    pub brzycki_kg: Option<f64>,
 }
 
 /// Per-exercise estimated-1RM curve: the best hard set of each session
@@ -198,7 +245,7 @@ pub fn one_rm_curve(sessions: &[Session], exercise_id: &str) -> Vec<OneRmPoint> 
                     if w <= 0.0 || r == 0 {
                         continue;
                     }
-                    let est = epley_1rm(w, r);
+                    let Some(est) = epley_1rm(w, r) else { continue };
                     if best.as_ref().map(|(be, _, _)| est > *be).unwrap_or(true) {
                         best = Some((est, w, r));
                     }
@@ -210,7 +257,7 @@ pub fn one_rm_curve(sessions: &[Session], exercise_id: &str) -> Vec<OneRmPoint> 
                 date: s.date.clone(),
                 weight_kg: w,
                 reps: r,
-                epley_kg: epley,
+                epley_kg: Some(epley),
                 brzycki_kg: brzycki_1rm(w, r),
             });
         }
@@ -258,7 +305,9 @@ pub fn structural_balance(sessions: &[Session], catalog: &[Exercise]) -> Vec<Str
     for s in sessions {
         for b in &s.blocks {
             for e in &b.exercises {
-                let Some(ex) = catalog.iter().find(|c| c.id == e.exercise_id) else { continue };
+                let Some(ex) = catalog.iter().find(|c| c.id == e.exercise_id) else {
+                    continue;
+                };
                 for set in &e.sets {
                     if !set.kind.is_hard_set() {
                         continue;
@@ -267,7 +316,7 @@ pub fn structural_balance(sessions: &[Session], catalog: &[Exercise]) -> Vec<Str
                     if w <= 0.0 || r == 0 {
                         continue;
                     }
-                    let est = epley_1rm(w, r);
+                    let Some(est) = epley_1rm(w, r) else { continue };
                     let cur = best.entry(ex.primary).or_insert(0.0);
                     if est > *cur {
                         *cur = est;
@@ -278,7 +327,11 @@ pub fn structural_balance(sessions: &[Session], catalog: &[Exercise]) -> Vec<Str
     }
     let pairs: [(&str, Muscle, Muscle); 4] = [
         ("push / pull", Muscle::Chest, Muscle::Back),
-        ("knee extension / flexion", Muscle::Quads, Muscle::Hamstrings),
+        (
+            "knee extension / flexion",
+            Muscle::Quads,
+            Muscle::Hamstrings,
+        ),
         ("elbow flexion / extension", Muscle::Biceps, Muscle::Triceps),
         ("overhead press / row", Muscle::Shoulders, Muscle::Back),
     ];
@@ -287,14 +340,21 @@ pub fn structural_balance(sessions: &[Session], catalog: &[Exercise]) -> Vec<Str
         .map(|(name, l, r)| {
             let lv = best.get(l).copied().unwrap_or(0.0);
             let rv = best.get(r).copied().unwrap_or(0.0);
-            let ratio = if lv > 0.0 && rv > 0.0 { lv.min(rv) / lv.max(rv) } else { 0.0 };
+            let ratio = if lv > 0.0 && rv > 0.0 {
+                lv.min(rv) / lv.max(rv)
+            } else {
+                0.0
+            };
             let balanced = ratio >= 0.8;
             let note = if lv <= 0.0 || rv <= 0.0 {
                 "One side is untrained - log both sides to measure balance.".to_string()
             } else if balanced {
                 "Balanced (weaker side within 20% of the stronger).".to_string()
             } else {
-                format!("Imbalanced: weaker side is {:.0}% of the stronger - bring it up.", ratio * 100.0)
+                format!(
+                    "Imbalanced: weaker side is {:.0}% of the stronger - bring it up.",
+                    ratio * 100.0
+                )
             };
             StructuralBalanceRow {
                 pair: name.to_string(),
@@ -374,9 +434,17 @@ pub fn body_weight_stats(entries: &[BodyWeightEntry]) -> BodyWeightStats {
         latest_kg: Some(last.weight_kg),
         latest_date: Some(last.date.clone()),
         change_kg: Some(change),
-        avg_weekly_change_kg: if weeks > 0.0 { Some(change / weeks) } else { None },
+        avg_weekly_change_kg: if weeks > 0.0 {
+            Some(change / weeks)
+        } else {
+            None
+        },
         min_kg: Some(v.iter().map(|e| e.weight_kg).fold(f64::INFINITY, f64::min)),
-        max_kg: Some(v.iter().map(|e| e.weight_kg).fold(f64::NEG_INFINITY, f64::max)),
+        max_kg: Some(
+            v.iter()
+                .map(|e| e.weight_kg)
+                .fold(f64::NEG_INFINITY, f64::max),
+        ),
     }
 }
 
@@ -391,7 +459,10 @@ pub struct BodyWeightPoint {
 /// Body-weight chart data: each weigh-in plus, with a goal, the planned
 /// weight for that date pacing linearly from the first weigh-in to the
 /// target at the goal weekly rate.
-pub fn body_weight_chart(entries: &[BodyWeightEntry], goal: Option<BodyWeightGoal>) -> Vec<BodyWeightPoint> {
+pub fn body_weight_chart(
+    entries: &[BodyWeightEntry],
+    goal: Option<BodyWeightGoal>,
+) -> Vec<BodyWeightPoint> {
     let v = sorted_entries(entries);
     let Some(first) = v.first() else {
         return Vec::new();
@@ -402,7 +473,11 @@ pub fn body_weight_chart(entries: &[BodyWeightEntry], goal: Option<BodyWeightGoa
         let (start_n, n) = (first_n?, date_to_day_number(date)?);
         let total_change = goal.target_kg - first.weight_kg;
         if goal.weekly_rate_kg <= 0.0 || total_change.abs() < f64::EPSILON {
-            return Some(if (n - start_n) >= 0 { goal.target_kg } else { first.weight_kg });
+            return Some(if (n - start_n) >= 0 {
+                goal.target_kg
+            } else {
+                first.weight_kg
+            });
         }
         let days_needed = total_change.abs() / goal.weekly_rate_kg * 7.0;
         let elapsed = (n - start_n).max(0) as f64;
@@ -435,8 +510,18 @@ mod tests {
     fn heatmap_and_muscle_map_modes() {
         let cat = seed_catalog();
         let sessions = vec![
-            session("a", "2026-12-30", "bench-press", vec![WorkoutSet::working(80.0, 8); 3]),
-            session("b", "2026-12-18", "squat", vec![WorkoutSet::working(100.0, 5); 2]),
+            session(
+                "a",
+                "2026-12-30",
+                "bench-press",
+                vec![WorkoutSet::working(80.0, 8); 3],
+            ),
+            session(
+                "b",
+                "2026-12-18",
+                "squat",
+                vec![WorkoutSet::working(100.0, 5); 2],
+            ),
         ];
         let activities = vec![DayActivity {
             date: "2026-12-30".to_string(),
@@ -456,34 +541,75 @@ mod tests {
         let vol: Vec<Muscle> = map.volume.iter().map(|e| e.muscle).collect();
         let rec: Vec<Muscle> = map.recovering.iter().map(|e| e.muscle).collect();
         let untr: Vec<Muscle> = map.untrained.iter().map(|e| e.muscle).collect();
-        assert!(vol.contains(&Muscle::Chest), "chest trained today: {:?}", vol);
-        assert!(rec.contains(&Muscle::Quads), "quads 12 days ago recovering: {:?}", rec);
-        assert!(untr.contains(&Muscle::Back), "back never trained untrained: {:?}", untr);
-        let chest = map.volume.iter().find(|e| e.muscle == Muscle::Chest).expect("chest entry");
+        assert!(
+            vol.contains(&Muscle::Chest),
+            "chest trained today: {:?}",
+            vol
+        );
+        assert!(
+            rec.contains(&Muscle::Quads),
+            "quads 12 days ago recovering: {:?}",
+            rec
+        );
+        assert!(
+            untr.contains(&Muscle::Back),
+            "back never trained untrained: {:?}",
+            untr
+        );
+        let chest = map
+            .volume
+            .iter()
+            .find(|e| e.muscle == Muscle::Chest)
+            .expect("chest entry");
         assert_eq!(chest.hard_sets_7d, 3);
         assert_eq!(chest.days_since, Some(0));
         // Partition covers every landmark muscle exactly once.
-        assert_eq!(vol.len() + rec.len() + untr.len(), crate::engine::all_landmarks().len());
+        assert_eq!(
+            vol.len() + rec.len() + untr.len(),
+            crate::engine::all_landmarks().len()
+        );
     }
 
     #[test]
     fn one_rm_curve_and_structural_balance() {
         let cat = seed_catalog();
         let sessions = vec![
-            session("a", "2026-12-01", "bench-press", vec![WorkoutSet::working(80.0, 8)]),
-            session("b", "2026-12-08", "bench-press", vec![WorkoutSet::working(85.0, 8)]),
-            session("c", "2026-12-15", "bench-press", vec![WorkoutSet::working(82.5, 10)]),
+            session(
+                "a",
+                "2026-12-01",
+                "bench-press",
+                vec![WorkoutSet::working(80.0, 8)],
+            ),
+            session(
+                "b",
+                "2026-12-08",
+                "bench-press",
+                vec![WorkoutSet::working(85.0, 8)],
+            ),
+            session(
+                "c",
+                "2026-12-15",
+                "bench-press",
+                vec![WorkoutSet::working(82.5, 10)],
+            ),
         ];
         let curve = one_rm_curve(&sessions, "bench-press");
         assert_eq!(curve.len(), 3);
-        assert!((curve[2].epley_kg - 110.0).abs() < 0.01, "{:?}", curve[2]);
-        assert!(curve[2].brzycki_kg > curve[2].weight_kg);
+        assert!(
+            (curve[2].epley_kg.unwrap() - 110.0).abs() < 0.01,
+            "{:?}",
+            curve[2]
+        );
+        assert!(curve[2].brzycki_kg.unwrap() > curve[2].weight_kg);
         assert!(one_rm_curve(&sessions, "squat").is_empty());
         let all = all_one_rm_curves(&sessions);
         assert!(all.contains_key("bench-press"));
 
         let rows = structural_balance(&sessions, &cat);
-        let push_pull = rows.iter().find(|r| r.left_muscle == Muscle::Chest).expect("pair");
+        let push_pull = rows
+            .iter()
+            .find(|r| r.left_muscle == Muscle::Chest)
+            .expect("pair");
         assert!(push_pull.left_best_1rm_kg > 0.0);
         assert_eq!(push_pull.right_best_1rm_kg, 0.0); // back untrained
         assert!(!push_pull.balanced);
@@ -493,9 +619,21 @@ mod tests {
     #[test]
     fn body_weight_stats_and_goal_chart() {
         let entries = vec![
-            BodyWeightEntry { date: "2026-12-01".into(), weight_kg: 90.0, note: String::new() },
-            BodyWeightEntry { date: "2026-12-15".into(), weight_kg: 89.0, note: String::new() },
-            BodyWeightEntry { date: "2026-12-29".into(), weight_kg: 88.0, note: "check-in".into() },
+            BodyWeightEntry {
+                date: "2026-12-01".into(),
+                weight_kg: 90.0,
+                note: String::new(),
+            },
+            BodyWeightEntry {
+                date: "2026-12-15".into(),
+                weight_kg: 89.0,
+                note: String::new(),
+            },
+            BodyWeightEntry {
+                date: "2026-12-29".into(),
+                weight_kg: 88.0,
+                note: "check-in".into(),
+            },
         ];
         let stats = body_weight_stats(&entries);
         assert_eq!(stats.count, 3);
@@ -505,11 +643,18 @@ mod tests {
         assert_eq!(stats.max_kg, Some(90.0));
 
         // 90 -> 84 at 0.5kg/week = 84 days; Dec 29 is 28 days in: 90 - 6*(28/84) = 88 planned... goal line starts at first weigh-in.
-        let goal = BodyWeightGoal { target_kg: 84.0, weekly_rate_kg: 0.5 };
+        let goal = BodyWeightGoal {
+            target_kg: 84.0,
+            weekly_rate_kg: 0.5,
+        };
         let chart = body_weight_chart(&entries, Some(goal));
         assert_eq!(chart.len(), 3);
         assert_eq!(chart[0].goal_kg, Some(90.0));
-        assert!((chart[2].goal_kg.expect("goal") - 88.0).abs() < 0.01, "{:?}", chart[2]);
+        assert!(
+            (chart[2].goal_kg.expect("goal") - 88.0).abs() < 0.01,
+            "{:?}",
+            chart[2]
+        );
         let no_goal = body_weight_chart(&entries, None);
         assert!(no_goal.iter().all(|p| p.goal_kg.is_none()));
         assert!(body_weight_chart(&[], Some(goal)).is_empty());
