@@ -1,4 +1,4 @@
-use super::*;
+use super::{daynum, round1};
 use serde::Serialize;
 use xh_health::health::{parse_timestamp, timestamp_date, HealthKind, HealthSample};
 use xh_model::model::day_number_to_date;
@@ -79,7 +79,7 @@ pub fn bp_protocol(samples: &[HealthSample]) -> BpProtocol {
         let ts_of = |s: &HealthSample| parse_timestamp(&s.start_at);
         let has_pair = |list: &[&HealthSample]| -> bool {
             let mut secs: Vec<i64> = list.iter().filter_map(|s| ts_of(s)).collect();
-            secs.sort();
+            secs.sort_unstable();
             secs.windows(2)
                 .any(|w| w[1] - w[0] >= 30 && w[1] - w[0] <= 90)
         };
@@ -120,11 +120,7 @@ pub fn bp_protocol(samples: &[HealthSample]) -> BpProtocol {
         let kept: Vec<&HealthSample> = bps
             .iter()
             .copied()
-            .filter(|s| {
-                timestamp_date(&s.start_at)
-                    .map(|d| kept_days.contains(&d))
-                    .unwrap_or(false)
-            })
+            .filter(|s| timestamp_date(&s.start_at).is_some_and(|d| kept_days.contains(&d)))
             .collect();
         let (a, b) = avg_pair(&kept);
         p_sys = a;
@@ -133,7 +129,7 @@ pub fn bp_protocol(samples: &[HealthSample]) -> BpProtocol {
     let flag_esh = matches!((p_sys, p_dia), (Some(s), Some(d)) if s >= 135.0 || d >= 85.0);
     let flag_aha = matches!((p_sys, p_dia), (Some(s), Some(d)) if s >= 130.0 || d >= 80.0);
     let latest_day = days.last().and_then(|d| daynum(d));
-    let (mut a7s, mut a7d, mut a30s, mut a30d) = (None, None, None, None);
+    let (mut avg7_sys, mut avg7_dia, mut avg30_sys, mut avg30_dia) = (None, None, None, None);
     if let Some(ln) = latest_day {
         let in_cal = |back: i64| -> Vec<&HealthSample> {
             bps.iter()
@@ -141,17 +137,16 @@ pub fn bp_protocol(samples: &[HealthSample]) -> BpProtocol {
                 .filter(|s| {
                     timestamp_date(&s.start_at)
                         .and_then(|d| daynum(&d))
-                        .map(|n| n >= ln - back && n <= ln)
-                        .unwrap_or(false)
+                        .is_some_and(|n| n >= ln - back && n <= ln)
                 })
                 .collect()
         };
         let (a, b) = avg_pair(&in_cal(6));
-        a7s = a;
-        a7d = b;
+        avg7_sys = a;
+        avg7_dia = b;
         let (a, b) = avg_pair(&in_cal(29));
-        a30s = a;
-        a30d = b;
+        avg30_sys = a;
+        avg30_dia = b;
     }
     let hour_of = |s: &HealthSample| -> i64 {
         s.start_at
@@ -175,8 +170,8 @@ pub fn bp_protocol(samples: &[HealthSample]) -> BpProtocol {
             .collect::<Vec<_>>(),
     );
     BpProtocol { days_with_readings, readings, protocol_7d_avg_systolic: p_sys, protocol_7d_avg_diastolic: p_dia,
-        protocol_first_day_excluded: p_excluded, avg_last_7d_systolic: a7s, avg_last_7d_diastolic: a7d,
-        avg_last_30d_systolic: a30s, avg_last_30d_diastolic: a30d, morning_avg_systolic: m_sys, evening_avg_systolic: e_sys,
+        protocol_first_day_excluded: p_excluded, avg_last_7d_systolic: avg7_sys, avg_last_7d_diastolic: avg7_dia,
+        avg_last_30d_systolic: avg30_sys, avg_last_30d_diastolic: avg30_dia, morning_avg_systolic: m_sys, evening_avg_systolic: e_sys,
         complete_protocol: protocol_window_complete,
         protocol_window_complete,
         protocol_complete_days,

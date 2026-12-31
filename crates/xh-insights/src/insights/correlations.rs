@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, hrv_daily, mean, round1};
 use serde::Serialize;
 use xh_health::health::{parse_timestamp, timestamp_date, HealthKind, HealthSample, SleepSession};
 use xh_model::model::day_number_to_date;
@@ -78,17 +78,12 @@ pub fn correlations(samples: &[HealthSample], sleeps: &[SleepSession]) -> Vec<Co
                 let late: f64 = samples
                     .iter()
                     .filter(|x| x.kind == HealthKind::DietaryCaffeine)
-                    .filter(|x| {
-                        timestamp_date(&x.start_at)
-                            .map(|d| d == start_date)
-                            .unwrap_or(false)
-                    })
+                    .filter(|x| timestamp_date(&x.start_at).is_some_and(|d| d == start_date))
                     .filter(|x| {
                         x.start_at
                             .get(11..13)
                             .and_then(|h| h.parse::<i64>().ok())
-                            .map(|h| h >= 12)
-                            .unwrap_or(false)
+                            .is_some_and(|h| h >= 12)
                     })
                     .map(|x| x.value)
                     .sum();

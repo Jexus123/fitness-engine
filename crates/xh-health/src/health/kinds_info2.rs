@@ -1,8 +1,18 @@
 use super::kinds::ki;
 use super::{Aggregation, HealthKind, KindInfo};
 pub(crate) fn info_second(k: &HealthKind) -> Option<KindInfo> {
-    use Aggregation::*;
-    use HealthKind::*;
+    use Aggregation::{Average, Latest, Sum};
+    use HealthKind::{
+        BasalBodyTemperature, CervicalMucus, Contraception, CyclingCadence,
+        CyclingFunctionalThresholdPower, CyclingPower, CyclingSpeed, DietaryCaffeine,
+        DietaryCalcium, DietaryCarbohydrates, DietaryEnergy, DietaryFat, DietaryFiber, DietaryIron,
+        DietaryPotassium, DietaryProtein, DietarySodium, DietarySugar, DietaryVitaminC,
+        Electrocardiogram, EnvironmentalAudioExposure, HeadphoneAudioExposure, Hydration,
+        Lactation, Menopause, MenstruationFlow, MindfulMinutes, OvulationTest, Perimenopause,
+        Power, PregnancyTest, ProgesteroneTest, RunningCadence, RunningGroundContactTime,
+        RunningPower, RunningStrideLength, RunningVerticalOscillation, SexualActivity, Speed,
+        StateOfMind, Stress, SwimmingStrokeCount,
+    };
     match k {
         RunningPower => Some(ki(
             *k,

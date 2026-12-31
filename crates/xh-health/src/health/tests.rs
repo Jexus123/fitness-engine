@@ -75,8 +75,7 @@ fn unit_conversions() {
     let bp = validate_sample(bp).unwrap();
     assert!(
         (bp.value - 120.0).abs() < 0.1 && (bp.value2.unwrap() - 80.3).abs() < 0.1,
-        "{:?}",
-        bp
+        "{bp:?}"
     );
     let e = validate_sample(smp(ActiveEnergy, "2026-12-30T08:00:00Z", 418.4, "kJ")).unwrap();
     assert!((e.value - 100.0).abs() < 0.01, "{}", e.value);
@@ -128,7 +127,7 @@ fn trend_windows() {
         let date = add_days("2026-12-30", -(n as i64)).unwrap();
         let v = if n < 90 { 150.0 } else { 100.0 };
         samples
-            .push(validate_sample(smp(Steps, &format!("{}T08:00:00Z", date), v, "count")).unwrap());
+            .push(validate_sample(smp(Steps, &format!("{date}T08:00:00Z"), v, "count")).unwrap());
     }
     let t = trend_for_kind(&samples, Steps, Some("2026-12-30"));
     assert_eq!(t.recent_days, 90);
@@ -197,8 +196,8 @@ fn range_flags_detects_reference_ranges() {
     ];
     let flags = range_flags(&samples, &[]);
     let labels: Vec<&str> = flags.iter().map(|f| f.label.as_str()).collect();
-    assert!(labels.contains(&"spo2_low"), "{:?}", labels);
-    assert!(labels.contains(&"temperature_fever_range"), "{:?}", labels);
+    assert!(labels.contains(&"spo2_low"), "{labels:?}");
+    assert!(labels.contains(&"temperature_fever_range"), "{labels:?}");
     assert!(!labels.iter().any(|l| l.contains("heart_rate")));
 }
 

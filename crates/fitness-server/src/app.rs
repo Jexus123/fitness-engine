@@ -9,17 +9,52 @@
 //! rate limiter for `/api` routes (SEC-02) closest to the handlers.
 
 use crate::db::AppState;
-use crate::routes::auth::*;
-use crate::routes::exercises::*;
-use crate::routes::export::*;
-use crate::routes::health::*;
-use crate::routes::insights::*;
-use crate::routes::mcp::*;
-use crate::routes::progress::*;
-use crate::routes::routines::*;
-use crate::routes::sessions::*;
-use crate::routes::sync::*;
-use crate::routes::tools::*;
+use crate::routes::auth::{
+    claim_legacy_handler, list_auth_sessions_handler, login_handler, logout_all_handler,
+    logout_handler, me_handler, passkey_status_handler, register_handler,
+};
+use crate::routes::exercises::{
+    create_exercise, generate_plan_handler, get_exercise, import_catalog, list_exercises,
+    resolve_schedule,
+};
+use crate::routes::export::{export_handler, export_sessions_csv, import_full_handler};
+use crate::routes::health::{
+    apple_xml_handler, delete_health_sample, delete_health_sleep, delete_health_workout,
+    get_health_characteristics, health, health_export_handler, health_import_json_handler,
+    health_stats_handler, health_summary_handler, health_types_handler, list_health_samples,
+    list_health_sleep, list_health_workouts, post_health_samples, post_health_sleep,
+    post_health_workouts, put_health_characteristics,
+};
+use crate::routes::insights::{
+    clinician_report_handler, delete_health_assessment, delete_health_dose, delete_health_goal,
+    delete_health_lab, delete_health_medication, delete_health_sensor_record,
+    health_insights_handler, health_zones_handler, list_health_assessments, list_health_doses,
+    list_health_goals, list_health_labs, list_health_medications, list_health_sensor_records,
+    medications_adherence, post_health_assessments, post_health_doses, post_health_goals,
+    post_health_labs, post_health_medications, post_health_sensor_records,
+};
+use crate::routes::mcp::{
+    mcp_handler, mcp_info_handler, xen_capabilities_handler, xen_health_sample_collect_handler,
+    xen_sensor_collect_handler,
+};
+use crate::routes::progress::{
+    get_ring_goals_handler, heatmap_handler, landmarks_handler, muscle_map_handler,
+    one_rm_all_handler, one_rm_handler, progress_handler, progression_handler,
+    put_ring_goals_handler, rings_handler, save_activity, structural_handler,
+};
+use crate::routes::routines::{
+    get_routine, list_body_weight, list_routines, routine_session_handler, save_body_weight,
+};
+use crate::routes::sessions::{
+    delete_session, get_session, guided_complete, guided_routine, guided_start, list_sessions,
+    patch_session, save_session, update_session,
+};
+use crate::routes::sync::{
+    pairing_handler, sync_get_doc, sync_list_docs, sync_merge, sync_merge_field, sync_put_doc,
+};
+use crate::routes::tools::{
+    import_csv_handler, one_rm_tool_handler, plates_handler, warmup_handler,
+};
 use crate::routes::{app_js_handler, index_handler, manifest_handler, style_handler, sw_handler};
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post};
@@ -82,7 +117,10 @@ pub fn build_app(db: AppState) -> Router {
         .route("/api/sync/docs/{id}", get(sync_get_doc).put(sync_put_doc))
         .route("/api/export", get(export_handler))
         .route("/api/export/sessions.csv", get(export_sessions_csv))
-        .route("/api/import/full", post(import_full_handler))
+        .route(
+            "/api/import/full",
+            post(import_full_handler).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/api/activity", post(save_activity))
         .route("/api/rings", get(rings_handler))
         .route(
@@ -94,7 +132,10 @@ pub fn build_app(db: AppState) -> Router {
         .route("/api/tools/plates", post(plates_handler))
         .route("/api/tools/one-rep-max", post(one_rm_tool_handler))
         .route("/api/tools/warmup", post(warmup_handler))
-        .route("/api/import/strong-hevy", post(import_csv_handler))
+        .route(
+            "/api/import/strong-hevy",
+            post(import_csv_handler).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/api/health/types", get(health_types_handler))
         .route(
             "/api/health/samples",
@@ -118,7 +159,10 @@ pub fn build_app(db: AppState) -> Router {
         .route("/api/health/summary", get(health_summary_handler))
         .route("/api/health/stats", get(health_stats_handler))
         .route("/api/health/export", get(health_export_handler))
-        .route("/api/health/import/json", post(health_import_json_handler))
+        .route(
+            "/api/health/import/json",
+            post(health_import_json_handler).layer(DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route(
             "/api/health/import/apple-xml",
             post(apple_xml_handler).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
@@ -189,6 +233,7 @@ pub fn build_app(db: AppState) -> Router {
         .route("/api/auth/logout-all", post(logout_all_handler));
 
     let security_state = db.clone();
+    let csrf_state = db.clone();
     let general_state = db.clone();
     router
         .with_state(db)
@@ -197,11 +242,17 @@ pub fn build_app(db: AppState) -> Router {
             crate::middleware::rate_limit::general_rate_middleware,
         ))
         .layer(DefaultBodyLimit::max(1024 * 1024))
-        .layer(axum::middleware::from_fn(
+        .layer(axum::middleware::from_fn_with_state(
+            csrf_state,
             crate::middleware::auth::csrf_protect,
         ))
         .layer(axum::middleware::from_fn_with_state(
             security_state,
             crate::middleware::security::security_headers,
+        ))
+        // Outermost: validate JSON limits (SEC-07/item 23) before the
+        // body-limit and CSRF layers see the request.
+        .layer(axum::middleware::from_fn(
+            crate::middleware::security::json_limits_middleware,
         ))
 }

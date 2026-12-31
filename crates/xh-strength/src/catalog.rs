@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use xh_model::model::{Equipment, Exercise, MediaRef, Muscle};
+use xh_model::HealthError;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,15 +37,22 @@ struct OpenGymRaw {
 /// secondaryMuscles, category, description, instructions).
 /// This lets the user's existing openGym clone catalogue be imported
 /// into this engine without bundling or copying its data files.
-pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
-    let raw: OpenGymRaw = serde_json::from_str(text).map_err(|e| e.to_string())?;
+pub fn import_opengym_json(text: &str) -> Result<Exercise, HealthError> {
+    let raw: OpenGymRaw = serde_json::from_str(text).map_err(|e| HealthError::Parse {
+        format: "opengym_json",
+        at: e.column() as u64,
+        msg: e.to_string(),
+    })?;
     if raw.name.trim().is_empty() {
-        return Err(match &raw.variant_of {
-            Some(base) => format!(
-                "variant stub {} -> {} (import its base exercise instead)",
-                raw.id, base
-            ),
-            None => format!("missing field `name` for exercise {}", raw.id),
+        return Err(HealthError::Invalid {
+            field: "name",
+            reason: match &raw.variant_of {
+                Some(base) => format!(
+                    "variant stub {} -> {} (import its base exercise instead)",
+                    raw.id, base
+                ),
+                None => format!("missing field `name` for exercise {}", raw.id),
+            },
         });
     }
     let mut primary = Muscle::from_loose(&raw.target);
@@ -99,18 +107,15 @@ pub fn import_opengym_json(text: &str) -> Result<Exercise, String> {
 /// Media references for an exercise id in an openGym checkout layout:
 /// catalogue/media/still/<id>.webp and catalogue/media/clip/<id>.mp4.
 /// References only — serve the checkout (or a copy of its media tree)
-/// under FITNESS_MEDIA_BASE_URL to make them playable.
+/// under `FITNESS_MEDIA_BASE_URL` to make them playable.
 pub fn opengym_media_refs(exercise_id: &str) -> Vec<MediaRef> {
     vec![
-        MediaRef::new(
-            "still",
-            format!("catalogue/media/still/{}.webp", exercise_id),
-        ),
-        MediaRef::new("clip", format!("catalogue/media/clip/{}.mp4", exercise_id)),
+        MediaRef::new("still", format!("catalogue/media/still/{exercise_id}.webp")),
+        MediaRef::new("clip", format!("catalogue/media/clip/{exercise_id}.mp4")),
     ]
 }
 
-/// All distinct media urls for an exercise (media list plus legacy media_ref).
+/// All distinct media urls for an exercise (media list plus legacy `media_ref`).
 pub fn exercise_media_urls(ex: &Exercise) -> Vec<String> {
     let mut out: Vec<String> = ex.media.iter().map(|m| m.url.clone()).collect();
     if let Some(r) = &ex.media_ref {
@@ -143,7 +148,7 @@ pub fn apply_media_base_to_exercise(ex: &mut Exercise, base: &str) -> usize {
         return 0;
     }
     let mut n = 0usize;
-    for m in ex.media.iter_mut() {
+    for m in &mut ex.media {
         let joined = join_media_url(base, &m.url);
         if joined != m.url {
             m.url = joined;
@@ -174,7 +179,7 @@ pub fn import_opengym_many(texts: &[String]) -> (Vec<Exercise>, Vec<String>) {
     for t in texts {
         match import_opengym_json(t) {
             Ok(e) => ok.push(e),
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(e.to_string()),
         }
     }
     (ok, errors)
@@ -241,10 +246,13 @@ fn ex(
 
 /// Small built-in seed catalogue (original short instructions) so the app
 /// works out of the box. The full 5,600+ exercise openGym catalogue can be
-/// imported locally with import_opengym_json / the server import endpoint.
+/// imported locally with `import_opengym_json` / the server import endpoint.
 pub fn seed_catalog() -> Vec<Exercise> {
-    use Equipment::*;
-    use Muscle::*;
+    use Equipment::{Band, Barbell, BodyWeight, Cable, Dumbbell, Kettlebell, Machine};
+    use Muscle::{
+        Abs, Back, Biceps, Calves, Cardio, Chest, Forearms, FullBody, Glutes, Hamstrings, Obliques,
+        Quads, Shoulders, Triceps,
+    };
     vec![
         ex(
             "bench-press",
@@ -490,7 +498,10 @@ mod tests {
         // Variant stubs ({"id":"0004","variantOf":"5266"}) are skipped cleanly.
         let stub = r#"{"id":"0004","variantOf":"5266"}"#;
         let err = import_opengym_json(stub).expect_err("stub must be skipped");
-        assert!(err.contains("variant stub"), "unexpected error: {}", err);
+        assert!(
+            err.to_string().contains("variant stub"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -501,13 +512,11 @@ mod tests {
         let urls = exercise_media_urls(&e);
         assert!(
             urls.contains(&"catalogue/media/still/0001.webp".to_string()),
-            "{:?}",
-            urls
+            "{urls:?}"
         );
         assert!(
             urls.contains(&"catalogue/media/clip/0001.mp4".to_string()),
-            "{:?}",
-            urls
+            "{urls:?}"
         );
         // Explicit gifUrl wins and is a single animation reference.
         let gif = r#"{"id":"x1","name":"Gif Ex","bodyPart":"chest","equipment":"body weight","target":"chest","gifUrl":"https://cdn.example/x.gif","instructions":[]}"#;

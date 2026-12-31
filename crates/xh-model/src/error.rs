@@ -1,6 +1,6 @@
 //! Typed engine errors (FND-04). Core crates return
 //! `Result<T, HealthError>`; the server maps variants to HTTP status
-//! codes (Invalid/OutOfRange 422, NotFound 404, Conflict 409,
+//! codes (Invalid/OutOfRange 422, `NotFound` 404, Conflict 409,
 //! Unsupported 501, Parse 400).
 
 use std::fmt;
@@ -50,25 +50,21 @@ impl fmt::Display for HealthError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             HealthError::Invalid { field, reason } => {
-                write!(f, "invalid {}: {}", field, reason)
+                write!(f, "invalid {field}: {reason}")
             }
             HealthError::OutOfRange {
                 field,
                 min,
                 max,
                 got,
-            } => write!(
-                f,
-                "{} {} outside allowed range {}..={}",
-                field, got, min, max
-            ),
-            HealthError::NotFound(what) => write!(f, "not found: {}", what),
-            HealthError::Conflict(what) => write!(f, "conflict: {}", what),
-            HealthError::Unsupported(what) => write!(f, "unsupported: {}", what),
+            } => write!(f, "{field} {got} outside allowed range {min}..={max}"),
+            HealthError::NotFound(what) => write!(f, "not found: {what}"),
+            HealthError::Conflict(what) => write!(f, "conflict: {what}"),
+            HealthError::Unsupported(what) => write!(f, "unsupported: {what}"),
             HealthError::Parse { format, at, msg } => {
-                write!(f, "cannot parse {} at byte {}: {}", format, at, msg)
+                write!(f, "cannot parse {format} at byte {at}: {msg}")
             }
-            HealthError::Io(what) => write!(f, "io error: {}", what),
+            HealthError::Io(what) => write!(f, "io error: {what}"),
         }
     }
 }

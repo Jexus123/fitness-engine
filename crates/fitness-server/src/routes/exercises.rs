@@ -1,7 +1,10 @@
-use crate::common::*;
-use crate::db::exercises::*;
+use crate::common::{err, random_bytes, ApiError};
+use crate::db::exercises::{
+    exercise_owner, insert_exercise_new, load_catalog, load_catalog_for, row_exercise,
+    sanitise_exercise_slug, update_own_exercise, with_media_base_url, EX_COLS,
+};
 use crate::db::AppState;
-use crate::middleware::auth::*;
+use crate::middleware::auth::auth_user;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -12,6 +15,7 @@ use fitness_core::{
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 
 #[derive(Deserialize)]
 pub(crate) struct ExerciseQuery {
@@ -34,7 +38,7 @@ pub(crate) async fn list_exercises(
     let found = search_catalog(&catalog, q.q.as_deref().unwrap_or(""), muscle, eq_ref);
     let items: Vec<Exercise> = found
         .into_iter()
-        .map(|e| with_media_base(e.clone()))
+        .map(|e| with_media_base_url(e.clone(), &db.config.media_base_url))
         .collect();
     Json(json!({"count": items.len(), "exercises": items}))
 }
@@ -51,7 +55,7 @@ pub(crate) async fn get_exercise(
             return Err(err(StatusCode::NOT_FOUND, "exercise not found"));
         }
     }
-    let sql = format!("SELECT {} FROM exercises WHERE id=?1", EX_COLS);
+    let sql = format!("SELECT {EX_COLS} FROM exercises WHERE id=?1");
     let mut stmt = conn
         .prepare(&sql)
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
@@ -60,7 +64,10 @@ pub(crate) async fn get_exercise(
         .optional()
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     match found {
-        Some(ex) => Ok(Json(json!(with_media_base(ex)))),
+        Some(ex) => Ok(Json(json!(with_media_base_url(
+            ex,
+            &db.config.media_base_url
+        )))),
         None => Err(err(StatusCode::NOT_FOUND, "exercise not found")),
     }
 }
@@ -96,11 +103,11 @@ pub(crate) async fn create_exercise(
     // slug plus a random suffix; client-supplied ids are not trusted.
     let slug = sanitise_exercise_slug(&ex.name);
     for _ in 0..8 {
-        let suffix: String = random_bytes(4)
-            .iter()
-            .map(|b| format!("{:02x}", b))
-            .collect();
-        let id = format!("{}-{}", slug, suffix);
+        let mut suffix = String::with_capacity(8);
+        for b in random_bytes(4) {
+            let _ = write!(suffix, "{b:02x}");
+        }
+        let id = format!("{slug}-{suffix}");
         if exercise_owner(&conn, &id).is_none() {
             ex.id = id;
             if insert_exercise_new(&conn, &ex, &user.id) {
@@ -140,7 +147,7 @@ pub(crate) async fn import_catalog(
                     skipped += 1;
                 }
             }
-            Err(e) => errors.push(e),
+            Err(e) => errors.push(e.to_string()),
         }
     }
     Ok(Json(

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use xh_model::model::{ExecutionMode, Session, WorkoutSet};
+use xh_model::HealthError;
 
 /// Minimal CSV line parser (handles quoted fields with escaped quotes).
 fn parse_csv_line(line: &str) -> Vec<String> {
@@ -53,18 +54,30 @@ fn slug(s: &str) -> String {
 /// Import a Strong or Hevy CSV export into session trees (one session per
 /// date + workout name, exercises in first-seen order, sets by set order).
 #[allow(clippy::type_complexity)]
-pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
+pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, HealthError> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let header_line = lines.next().ok_or("empty csv")?;
+    let header_line = lines.next().ok_or_else(|| HealthError::Parse {
+        format: "strong_hevy_csv",
+        at: 0,
+        msg: "empty csv".to_string(),
+    })?;
     let headers = parse_csv_line(header_line);
     let date_col = find_col(
         &headers,
         &["date", "start_time", "start", "day", "workout date"],
     )
-    .ok_or("no date column")?;
+    .ok_or_else(|| HealthError::Parse {
+        format: "strong_hevy_csv",
+        at: 0,
+        msg: "no date column".to_string(),
+    })?;
     let workout_col = find_col(&headers, &["workout name", "workout", "title"]);
     let exercise_col = find_col(&headers, &["exercise name", "exercise_title", "exercise"])
-        .ok_or("no exercise column")?;
+        .ok_or_else(|| HealthError::Parse {
+            format: "strong_hevy_csv",
+            at: 0,
+            msg: "no exercise column".to_string(),
+        })?;
     let set_col = find_col(&headers, &["set order", "set_index", "set"]);
     let weight_col = find_col(&headers, &["weight_kg", "weight (kg)", "weight"]);
     let reps_col = find_col(&headers, &["reps", "repetitions"]);
@@ -113,7 +126,7 @@ pub fn parse_strong_hevy_csv(text: &str) -> Result<Vec<Session>, String> {
             done: true,
             notes: String::new(),
         };
-        let key = format!("{}|{}", date, title);
+        let key = format!("{date}|{title}");
         if !grouped.contains_key(&key) {
             order.push(key.clone());
         }

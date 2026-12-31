@@ -11,24 +11,23 @@ pub(crate) fn row_user(row: &rusqlite::Row) -> rusqlite::Result<UserAccount> {
     })
 }
 
-pub(crate) fn load_all_users(conn: &Connection) -> Vec<UserAccount> {
-    let mut stmt = match conn
-        .prepare("SELECT id,email,display_name,password_hash,created_at FROM users ORDER BY email")
-    {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let rows = match stmt.query_map([], row_user) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
-    };
-    rows.filter_map(|r| r.ok()).collect()
-}
-
 pub(crate) fn load_user_by_id(conn: &Connection, id: &str) -> Option<UserAccount> {
     conn.query_row(
         "SELECT id,email,display_name,password_hash,created_at FROM users WHERE id=?1",
         params![id],
+        row_user,
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+/// Single-account lookup by (already normalised) email (item 12):
+/// auth handlers must not load every user per request.
+pub(crate) fn load_user_by_email(conn: &Connection, email: &str) -> Option<UserAccount> {
+    conn.query_row(
+        "SELECT id,email,display_name,password_hash,created_at FROM users WHERE email=?1",
+        params![email],
         row_user,
     )
     .optional()

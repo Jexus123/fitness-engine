@@ -1,5 +1,5 @@
 //! Unified health domain (v0.4): see submodules time, kinds, sample, sleep,
-//! workout, characteristics, summary, trends, flags and apple_xml (FND-01
+//! workout, characteristics, summary, trends, flags and `apple_xml` (FND-01
 //! split of the former single health.rs; public API unchanged).
 
 pub mod apple_xml;

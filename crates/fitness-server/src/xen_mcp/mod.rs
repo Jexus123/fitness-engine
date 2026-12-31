@@ -2,7 +2,7 @@
 //!
 //! Two things live here:
 //! 1. REST XEN adapter endpoints (`/api/xen/...`) that feed the v0.8
-//!    SensorRecord / health-sample contracts through fitness-core's
+//!    `SensorRecord` / health-sample contracts through fitness-core's
 //!    `xen_sensor` adapter, with capability detection from a HAL probe
 //!    (env flags / device nodes on the Linux test server; real XEN HAL
 //!    buses later).
@@ -15,18 +15,47 @@
 //!    auth as REST, with read and write tools separated (and annotated
 //!    readOnlyHint/destructiveHint for clients).
 
-use crate::common::*;
-use crate::db::health_repo::*;
+use crate::common::{chrono_today, err, ApiError};
+use crate::db::health_repo::{apply_sample_batch, apply_sensor_batch};
 use crate::db::AppState;
-use crate::middleware::auth::*;
-use crate::routes::exercises::*;
-use crate::routes::export::*;
-use crate::routes::health::*;
-use crate::routes::insights::*;
-use crate::routes::progress::*;
-use crate::routes::routines::*;
-use crate::routes::sessions::*;
-use crate::routes::tools::*;
+use crate::middleware::auth::auth_user;
+use crate::routes::exercises::{
+    create_exercise, generate_plan_handler, get_exercise, list_exercises, resolve_schedule,
+    ExerciseQuery, PlanPayload, SchedulePayload,
+};
+use crate::routes::export::{export_handler, import_full_handler};
+use crate::routes::health::{
+    delete_health_sample, delete_health_sleep, delete_health_workout, get_health_characteristics,
+    health_import_json_handler, health_stats_handler, health_summary_handler, health_types_handler,
+    list_health_samples, list_health_sleep, list_health_workouts, post_health_samples,
+    post_health_sleep, post_health_workouts, put_health_characteristics, HealthDateQuery,
+    HealthSamplesQuery,
+};
+use crate::routes::insights::{
+    delete_health_assessment, delete_health_dose, delete_health_goal, delete_health_lab,
+    delete_health_medication, delete_health_sensor_record, health_insights_handler,
+    health_zones_handler, list_health_assessments, list_health_doses, list_health_goals,
+    list_health_labs, list_health_medications, list_health_sensor_records, medications_adherence,
+    post_health_assessments, post_health_doses, post_health_goals, post_health_labs,
+    post_health_medications, post_health_sensor_records, AdherenceQuery, InsightsQuery, ZonesQuery,
+};
+use crate::routes::progress::{
+    get_ring_goals_handler, landmarks_handler, progress_handler, progression_handler,
+    put_ring_goals_handler, rings_handler, save_activity, ActivityPayload, DateQuery,
+    ProgressionPayload,
+};
+use crate::routes::routines::{
+    get_routine, list_body_weight, list_routines, routine_session_handler, save_body_weight,
+    BodyWeightQuery, RoutineSessionPayload,
+};
+use crate::routes::sessions::{
+    delete_session, get_session, guided_complete, guided_routine, guided_start, list_sessions,
+    patch_session, save_session, update_session, GuidedCompletePayload, GuidedRoutinePayload,
+    LimitQuery, PatchSessionPayload,
+};
+use crate::routes::tools::{
+    one_rm_tool_handler, plates_handler, warmup_handler, OneRmPayload, PlatesPayload, WarmupPayload,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -47,7 +76,7 @@ fn xen_flag(env_name: &str, device_node: &str) -> bool {
 
 /// Build the HAL probe for this process. On a XEN device the driver layer
 /// sets these from real buses; on the Linux test server they come from
-/// FITNESS_XEN_* env flags or /dev/xen/* node presence, so capabilities
+/// `FITNESS_XEN`_* env flags or /dev/xen/* node presence, so capabilities
 /// honestly report unavailable until a XEN HAL backs them.
 pub fn xen_probe() -> XenHalProbe {
     let platform = std::env::var("FITNESS_XEN_PLATFORM").unwrap_or_else(|_| {
@@ -264,8 +293,7 @@ pub async fn mcp_handler(
                 "instructions": "Profile-scoped fitness/health engine for the on-device XEN agent. Use tools/list for the catalogue; read tools (readOnlyHint) never mutate stored data, write tools do. Xen sensor collection goes through fitness.xen_sensor_collect / fitness.xen_health_sample_collect so provenance stays honest.",
             })))
         }
-        "notifications/initialized" | "notifications/cancelled" => Ok(ok(json!({}))),
-        "ping" => Ok(ok(json!({}))),
+        "notifications/initialized" | "notifications/cancelled" | "ping" => Ok(ok(json!({}))),
         "tools/list" => Ok(ok(json!({"tools": tools::mcp_tools()}))),
         "tools/call" => {
             let name = params

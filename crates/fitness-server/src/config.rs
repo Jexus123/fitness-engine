@@ -36,6 +36,9 @@ pub struct Config {
     pub media_base_url: String,
     /// WebAuthn relying-party id (`FITNESS_WEBAUTHN_RP_ID`).
     pub webauthn_rp_id: String,
+    /// Configured public base URL (`FITNESS_PUBLIC_URL`); its host
+    /// joins the CSRF Origin allow-list (SEC-04, item 19).
+    pub public_url: String,
     /// Human-readable record of where values came from (printed on start).
     pub config_source: String,
 }
@@ -55,6 +58,7 @@ impl Default for Config {
             cookie_secure: false,
             media_base_url: String::new(),
             webauthn_rp_id: String::new(),
+            public_url: String::new(),
             config_source: "defaults".to_string(),
         }
     }
@@ -66,26 +70,56 @@ fn parse_bool(field: &'static str, v: &str) -> Result<bool, HealthError> {
         "0" | "false" | "no" | "off" => Ok(false),
         _ => Err(HealthError::Invalid {
             field,
-            reason: format!("expected 0/1 boolean, got {:?}", v),
+            reason: format!("expected 0/1 boolean, got {v:?}"),
         }),
     }
 }
 
-/// Parse the small `key = value` subset used by `fitness.toml` here:
-/// one pair per line, `#` comments, optionally quoted string values.
-pub fn parse_config_file(text: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
+/// Parse `fitness.toml` with the `toml` crate (MIT/Apache): sections,
+/// trailing `#` comments and quoted strings all behave as TOML says.
+/// Leaf values are flattened by key name (sections do not rename keys),
+/// integers/booleans stringify for the env-style getters below.
+pub fn parse_config_file(text: &str) -> Result<HashMap<String, String>, HealthError> {
+    fn walk(key: &str, v: &toml::Value, out: &mut HashMap<String, String>) {
+        match v {
+            toml::Value::Table(table) => {
+                for (k, val) in table {
+                    walk(k, val, out);
+                }
+            }
+            toml::Value::Array(items) => {
+                for item in items {
+                    walk(key, item, out);
+                }
+            }
+            toml::Value::String(s) => {
+                out.insert(key.to_string(), s.clone());
+            }
+            toml::Value::Integer(n) => {
+                out.insert(key.to_string(), n.to_string());
+            }
+            toml::Value::Float(n) => {
+                out.insert(key.to_string(), n.to_string());
+            }
+            toml::Value::Boolean(b) => {
+                out.insert(key.to_string(), b.to_string());
+            }
+            toml::Value::Datetime(d) => {
+                out.insert(key.to_string(), d.to_string());
+            }
         }
-        if let Some((key, value)) = line.split_once('=') {
-            let value = value.trim().trim_matches('"').trim_matches('\'');
-            out.insert(key.trim().to_string(), value.to_string());
-        }
+        let _ = key;
     }
-    out
+    let value: toml::Value = text
+        .parse::<toml::Value>()
+        .map_err(|e| HealthError::Parse {
+            format: "fitness.toml",
+            at: 0,
+            msg: e.to_string(),
+        })?;
+    let mut out = HashMap::new();
+    walk("", &value, &mut out);
+    Ok(out)
 }
 
 impl Config {
@@ -96,9 +130,18 @@ impl Config {
         env: &HashMap<String, String>,
         file: Option<&str>,
     ) -> Result<Config, HealthError> {
-        let file_map = file.map(parse_config_file).unwrap_or_default();
+        let file_map = file.map(parse_config_file).transpose()?.unwrap_or_default();
         let get = |key: &str| -> Option<String> {
             env.get(key).cloned().or_else(|| file_map.get(key).cloned())
+        };
+        // Item 5 precedence for paired names (PORT/BIND):
+        // env FITNESS_* > env bare > file FITNESS_* > file bare.
+        let get_pair = |fitness_key: &str, bare_key: &str| -> Option<String> {
+            env.get(fitness_key)
+                .cloned()
+                .or_else(|| env.get(bare_key).cloned())
+                .or_else(|| file_map.get(fitness_key).cloned())
+                .or_else(|| file_map.get(bare_key).cloned())
         };
         let mut cfg = Config::default();
         let mut sources: Vec<String> = Vec::new();
@@ -107,13 +150,13 @@ impl Config {
         }
         let mut note = |key: &str, has_env: bool, has_file: bool| {
             if has_env {
-                sources.push(format!("env:{}", key));
+                sources.push(format!("env:{key}"));
             } else if has_file {
-                sources.push(format!("file:{}", key));
+                sources.push(format!("file:{key}"));
             }
         };
         // Port: FITNESS_PORT > PORT > 8080.
-        let port_raw = get("FITNESS_PORT").or_else(|| get("PORT"));
+        let port_raw = get_pair("FITNESS_PORT", "PORT");
         note(
             "PORT",
             env.contains_key("FITNESS_PORT") || env.contains_key("PORT"),
@@ -125,11 +168,11 @@ impl Config {
                 .parse::<u16>()
                 .map_err(|_| HealthError::Invalid {
                     field: "PORT",
-                    reason: format!("invalid port {:?}", raw),
+                    reason: format!("invalid port {raw:?}"),
                 })?;
         }
         // Bind: FITNESS_BIND > BIND > 127.0.0.1.
-        if let Some(v) = get("FITNESS_BIND").or_else(|| get("BIND")) {
+        if let Some(v) = get_pair("FITNESS_BIND", "BIND") {
             cfg.bind = v;
             note(
                 "BIND",
@@ -154,19 +197,19 @@ impl Config {
         if let Some(v) = get("FITNESS_PBKDF2_ITERS") {
             cfg.pbkdf2_iters = v.trim().parse::<u32>().map_err(|_| HealthError::Invalid {
                 field: "FITNESS_PBKDF2_ITERS",
-                reason: format!("invalid iteration count {:?}", v),
+                reason: format!("invalid iteration count {v:?}"),
             })?;
         }
         if let Some(v) = get("FITNESS_ARGON2_M_KIB") {
             cfg.argon2_m_kib = v.trim().parse::<u32>().map_err(|_| HealthError::Invalid {
                 field: "FITNESS_ARGON2_M_KIB",
-                reason: format!("invalid argon2 memory {:?}", v),
+                reason: format!("invalid argon2 memory {v:?}"),
             })?;
         }
         if let Some(v) = get("FITNESS_ARGON2_T") {
             cfg.argon2_t = v.trim().parse::<u32>().map_err(|_| HealthError::Invalid {
                 field: "FITNESS_ARGON2_T",
-                reason: format!("invalid argon2 iterations {:?}", v),
+                reason: format!("invalid argon2 iterations {v:?}"),
             })?;
         }
         if let Some(v) = get("FITNESS_TRUST_PROXY") {
@@ -181,6 +224,26 @@ impl Config {
         if let Some(v) = get("FITNESS_WEBAUTHN_RP_ID") {
             cfg.webauthn_rp_id = v;
         }
+        if let Some(v) = get("FITNESS_PUBLIC_URL") {
+            cfg.public_url = v;
+        }
+        match cfg.log.trim().to_ascii_lowercase().as_str() {
+            "error" | "warn" | "info" | "debug" => {}
+            other => {
+                return Err(HealthError::Invalid {
+                    field: "FITNESS_LOG",
+                    reason: format!("expected error|warn|info|debug, got {other:?}"),
+                })
+            }
+        }
+        cfg.log = cfg.log.trim().to_ascii_lowercase();
+        // SEC-01 release guard (item 8): release builds never run with
+        // Argon2id below the OWASP floor — clamp to the floor instead
+        // of silently weakening password hashing via env.
+        if cfg!(not(debug_assertions)) {
+            cfg.argon2_m_kib = cfg.argon2_m_kib.max(Argon2Params::default().m_kib);
+            cfg.argon2_t = cfg.argon2_t.max(Argon2Params::default().t);
+        }
         cfg.config_source = if sources.is_empty() {
             "defaults".to_string()
         } else {
@@ -191,12 +254,21 @@ impl Config {
 
     /// Production construction: process env plus `./fitness.toml` when present.
     pub fn from_env() -> Config {
+        match Config::from_env_result() {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                eprintln!("invalid server configuration: {e}; using defaults");
+                Config::default()
+            }
+        }
+    }
+
+    /// Fallible production construction; `main.rs` is the one place
+    /// allowed to expect on it (item 3).
+    pub fn from_env_result() -> Result<Config, HealthError> {
         let env: HashMap<String, String> = std::env::vars().collect();
         let file = std::fs::read_to_string("fitness.toml").ok();
-        match Config::from_env_and_file(&env, file.as_deref()) {
-            Ok(cfg) => cfg,
-            Err(e) => panic!("invalid server configuration: {}", e),
-        }
+        Config::from_env_and_file(&env, file.as_deref())
     }
 
     /// Test configuration on a specific db path, with fast Argon2id test
@@ -221,15 +293,26 @@ impl Config {
         }
     }
 
-    /// `host:port` listen address. A bind value already containing a
-    /// port (`127.0.0.1:0`) is used verbatim; otherwise the configured
-    /// port is appended. Port 0 binds an ephemeral port.
+    /// `host:port` listen address. A bind value already carrying a
+    /// port (`127.0.0.1:0`, `[::1]:0`) is used verbatim; a bare IP gets
+    /// the configured port appended (IPv6 wrapped in `[]`); anything
+    /// else (a hostname) gets `:{port}` appended. Port 0 = ephemeral.
     pub fn listen_addr(&self) -> String {
-        if self.bind.contains(':') {
-            self.bind.clone()
-        } else {
-            format!("{}:{}", self.bind, self.port)
+        let bind = self.bind.trim();
+        if bind.parse::<std::net::SocketAddr>().is_ok() {
+            return bind.to_string();
         }
+        if let Ok(ip) = bind.parse::<std::net::IpAddr>() {
+            return match ip {
+                std::net::IpAddr::V6(v6) => format!("[{}]:{}", v6, self.port),
+                std::net::IpAddr::V4(v4) => format!("{}:{}", v4, self.port),
+            };
+        }
+        if bind.contains(':') {
+            // host:port with a non-IP host, used verbatim.
+            return bind.to_string();
+        }
+        format!("{}:{}", bind, self.port)
     }
 }
 
@@ -288,6 +371,27 @@ mod tests {
         let cfg = Config::from_env_and_file(&env(&[("PORT", "7070")]), Some(file)).unwrap();
         assert_eq!(cfg.port, 7070);
         assert!(cfg.config_source.contains("env:PORT"));
+    }
+
+    #[test]
+    fn env_bare_beats_file_fitness_and_toml_comments_sections() {
+        // Item 5: file FITNESS_PORT=6060 + env PORT=9090 -> 9090.
+        let file = "FITNESS_PORT = 6060\nFITNESS_BIND = \"10.0.0.1\"\n";
+        let cfg =
+            Config::from_env_and_file(&env(&[("PORT", "9090"), ("BIND", "0.0.0.0")]), Some(file))
+                .unwrap();
+        assert_eq!(cfg.port, 9090);
+        assert_eq!(cfg.bind, "0.0.0.0");
+        // toml crate: trailing comment + section header parse correctly.
+        let file2 = "[server]\nPORT = 8080 # a comment\n";
+        let cfg2 = Config::from_env_and_file(&env(&[]), Some(file2)).unwrap();
+        assert_eq!(cfg2.port, 8080);
+        // IPv6 bare bind wraps in brackets with the port.
+        let cfg3 =
+            Config::from_env_and_file(&env(&[("BIND", "::1"), ("PORT", "0")]), None).unwrap();
+        assert_eq!(cfg3.listen_addr(), "[::1]:0");
+        let cfg4 = Config::from_env_and_file(&env(&[("BIND", "[::1]:0")]), None).unwrap();
+        assert_eq!(cfg4.listen_addr(), "[::1]:0");
     }
 
     #[test]

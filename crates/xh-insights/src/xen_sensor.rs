@@ -16,7 +16,7 @@
 //!   dedup, insights, MCP) can be exercised on machines with no sensors. Its
 //!   output is always `synthetic_test_payload` provenance / a synthetic
 //!   source label, and synthetic records still cannot carry a diagnosis
-//!   classification (validate_sensor_record enforces that).
+//!   classification (`validate_sensor_record` enforces that).
 //! - The `imported` provider wraps file/imported records as
 //!   `imported_record`.
 //!
@@ -52,8 +52,7 @@ impl XenProvider {
             }
             "imported" | "import" | "file" | "imported_record" => Ok(XenProvider::Imported),
             other => Err(format!(
-                "unknown provider {:?} (use hal, synthetic_test or imported)",
-                other
+                "unknown provider {other:?} (use hal, synthetic_test or imported)"
             )),
         }
     }
@@ -74,11 +73,11 @@ impl XenProvider {
     fn source_for(&self, capability: &str, given: &str) -> String {
         let given = given.trim();
         match self {
-            XenProvider::Hal => format!("xen-hal:{}", capability),
+            XenProvider::Hal => format!("xen-hal:{capability}"),
             XenProvider::SyntheticTest => "xen-synthetic-test-provider".to_string(),
             XenProvider::Imported => {
                 if given.is_empty() {
-                    format!("xen-import:{}", capability)
+                    format!("xen-import:{capability}")
                 } else {
                     given.to_string()
                 }
@@ -138,7 +137,7 @@ impl Default for XenHalProbe {
 /// One detected (or honestly absent) sensor capability.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SensorCapability {
-    /// Stable capability name used by collectors, e.g. "ppg_heart_rate".
+    /// Stable capability name used by collectors, e.g. "`ppg_heart_rate`".
     pub name: String,
     pub available: bool,
     /// "hal" when available on this device, otherwise "unavailable".
@@ -186,7 +185,7 @@ fn cap(
             "unavailable".to_string()
         },
         synthetic_test_available: true,
-        record_kind: record_kind.map(|s| s.to_string()),
+        record_kind: record_kind.map(std::string::ToString::to_string),
         health_kinds: health_kinds
             .iter()
             .map(|k| k.as_str().to_string())
@@ -198,7 +197,13 @@ fn cap(
 
 /// Detect capabilities from a HAL probe. Pure: same probe in, same report out.
 pub fn capability_report(probe: &XenHalProbe) -> XenCapabilityReport {
-    use HealthKind::*;
+    use HealthKind::{
+        Distance, Electrocardiogram, ElevationGained, EnvironmentalAudioExposure, ExerciseTime,
+        FlightsClimbed, HeadphoneAudioExposure, HeartRate, HeartRateRecoveryOneMinute, HrvRmssd,
+        HrvSdnn, OxygenSaturation, RespiratoryRate, RestingHeartRate, SixMinuteWalkDistance,
+        SkinTemperature, SleepingWristTemperature, StandTime, Steps, WalkingSpeed,
+        WalkingSteadiness,
+    };
     let caps = vec![
         cap(
             "ppg_heart_rate",
@@ -301,7 +306,7 @@ pub fn capability_report(probe: &XenHalProbe) -> XenCapabilityReport {
             probe.device_model.trim().to_string()
         },
         live_capture_available: live,
-        providers: XEN_PROVIDERS.iter().map(|s| s.to_string()).collect(),
+        providers: XEN_PROVIDERS.iter().map(std::string::ToString::to_string).collect(),
         capabilities: caps,
         note: "Capabilities reflect the HAL probe for this device. 'hal' collection is refused for unavailable capabilities; 'synthetic_test' collection always works for contract testing and is labelled synthetic_test_payload, never as a measured reading.".to_string(),
     }
@@ -336,7 +341,7 @@ fn find_capability<'a>(
 /// Feed one sensor record through the XEN adapter.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XenSensorRequest {
-    /// Capability name (e.g. "ecg") or record kind (e.g. "ecg_waveform").
+    /// Capability name (e.g. "ecg") or record kind (e.g. "`ecg_waveform`").
     pub capability: String,
     #[serde(default = "default_provider")]
     pub provider: String,
@@ -433,7 +438,7 @@ pub fn make_health_sample(
             .capabilities
             .iter()
             .find(|c| c.health_kinds.iter().any(|k| k == kind_s))
-            .ok_or_else(|| format!("no XEN capability feeds kind {}", kind_s))?
+            .ok_or_else(|| format!("no XEN capability feeds kind {kind_s}"))?
     } else {
         find_capability(report, &req.capability)?
     };
@@ -464,7 +469,7 @@ pub fn make_health_sample(
         external_id: req.external_id,
         note: req.note,
     };
-    validate_sample(sample)
+    validate_sample(sample).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

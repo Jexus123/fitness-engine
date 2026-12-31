@@ -130,6 +130,8 @@ body.auth-locked { padding-bottom: 0; }
 
 /* Spacing helpers replacing former inline styles (SEC-06 strict CSP). */
 .mt10 { margin-top: 10px; }
+.mt8 { margin-top: 8px; }
+.health-insight-text { font-weight: 400; text-align: right; max-width: 70%; }
 .mt12 { margin-top: 12px; }
 .mt14 { margin-top: 14px; }
 .ml8 { margin-left: 8px; }

@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, dedup_ext, round1};
 use serde::{Deserialize, Serialize};
 use xh_health::health::{HealthKind, HealthSample};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -7,7 +7,7 @@ pub struct HealthGoal {
     pub id: String,
     pub kind: String,
     pub target: f64,
-    /// "at_least" | "at_most" | "within"
+    /// "`at_least`" | "`at_most`" | "within"
     pub direction: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert_low: Option<f64>,
@@ -25,8 +25,8 @@ impl HealthGoal {
     pub fn dedup_key(&self) -> String {
         dedup_ext(
             &self.source,
-            &self.external_id,
-            format!(
+            self.external_id.as_deref(),
+            &format!(
                 "goal|{}|{}|{}|{:?}|{:?}",
                 self.kind, self.target, self.direction, self.alert_low, self.alert_high
             ),
@@ -66,9 +66,8 @@ pub struct GoalStatus {
 pub fn evaluate_goals(goals: &[HealthGoal], samples: &[HealthSample]) -> Vec<GoalStatus> {
     let mut out = Vec::new();
     for g in goals {
-        let kind = match HealthKind::from_canonical(&g.kind) {
-            Some(k) => k,
-            None => continue,
+        let Some(kind) = HealthKind::from_canonical(&g.kind) else {
+            continue;
         };
         let info = kind.info();
         let cur = daily_map(samples, kind)

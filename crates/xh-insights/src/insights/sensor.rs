@@ -1,4 +1,4 @@
-use super::*;
+use super::{dedup_ext, valid_ts};
 use serde::{Deserialize, Serialize};
 use xh_health::health::parse_timestamp;
 /// Record kinds the native shells will one day feed from real sensors.
@@ -27,7 +27,7 @@ pub const SENSOR_PROVENANCES: &[&str] = &[
 pub struct SensorRecord {
     #[serde(default)]
     pub id: String,
-    /// One of SENSOR_RECORD_KINDS.
+    /// One of `SENSOR_RECORD_KINDS`.
     pub record_kind: String,
     pub start_at: String,
     pub end_at: String,
@@ -35,7 +35,7 @@ pub struct SensorRecord {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_id: Option<String>,
-    /// One of SENSOR_PROVENANCES — required, never empty.
+    /// One of `SENSOR_PROVENANCES` — required, never empty.
     pub provenance: String,
     /// Optional downstream classification label (e.g. an ECG rhythm label
     /// produced elsewhere). Stored as supplied; synthetic payloads may not
@@ -53,8 +53,8 @@ impl SensorRecord {
     pub fn dedup_key(&self) -> String {
         dedup_ext(
             &self.source,
-            &self.external_id,
-            format!(
+            self.external_id.as_deref(),
+            &format!(
                 "sensor|{}|{}|{}|{}",
                 self.record_kind,
                 self.start_at,
@@ -93,13 +93,9 @@ pub fn validate_sensor_record(mut r: SensorRecord) -> Result<SensorRecord, Strin
         return Err("end_at is before start_at".into());
     }
     let empty = r.payload.is_null()
-        || (r.payload.is_string()
-            && r.payload
-                .as_str()
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true))
-        || (r.payload.is_array() && r.payload.as_array().map(|a| a.is_empty()).unwrap_or(true))
-        || (r.payload.is_object() && r.payload.as_object().map(|o| o.is_empty()).unwrap_or(true));
+        || (r.payload.is_string() && r.payload.as_str().is_none_or(|s| s.trim().is_empty()))
+        || (r.payload.is_array() && r.payload.as_array().is_none_or(std::vec::Vec::is_empty))
+        || (r.payload.is_object() && r.payload.as_object().is_none_or(serde_json::Map::is_empty));
     if empty {
         return Err("payload must not be empty".into());
     }

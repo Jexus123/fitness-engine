@@ -1,11 +1,11 @@
-use super::*;
+use super::{parse_timestamp, valid_timestamp};
 use crate::auth::sha256_hex;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HealthWorkout {
     #[serde(default)]
     pub id: String,
-    /// Canonical activity name, e.g. "running", "cycling", "strength_training".
+    /// Canonical activity name, e.g. "running", "cycling", "`strength_training`".
     pub activity_type: String,
     pub start_at: String,
     pub end_at: String,
@@ -63,9 +63,9 @@ impl HealthWorkout {
     }
 }
 
-/// Normalise an external workout activity name (HealthKit
-/// HKWorkoutActivityTypeRunning, Health Connect "running", Huawei enum…)
-/// onto a lowercase snake_case canonical name.
+/// Normalise an external workout activity name (`HealthKit`
+/// `HKWorkoutActivityTypeRunning`, Health Connect "running", Huawei enum…)
+/// onto a lowercase `snake_case` canonical name.
 pub fn canonical_activity_type(raw: &str) -> String {
     let mut s = raw.trim().to_string();
     for prefix in [

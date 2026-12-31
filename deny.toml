@@ -3,7 +3,11 @@
 # not listed (including GPL/AGPL/LGPL/SSPL/BUSL) fails the check.
 # MPL-2.0 is allowed for file-level-only use (webauthn-rs is
 # reference-only per SEC-05 and is NOT depended on).
-# Bans: no wildcard versions; duplicate versions are reported.
+# Bans: no wildcard versions; duplicate versions of the crypto
+# crates below are denied (deny-multiple-versions = true plus explicit
+# per-crate major-version pins). GPL/AGPL/LGPL/SSPL/BUSL are denied
+# by omission from the licence allow-list.
+# MPL-2.0: flagged file-level only — see [[licenses.exceptions]].
 # Advisories: vulnerability and yanked findings are errors by
 # default in current cargo-deny. Sources: crates.io only.
 
@@ -22,6 +26,13 @@ allow = [
     "MPL-2.0",
 ]
 
+# MPL-2.0 is flagged: allowed file-level only, never copyleft code.
+# webauthn-rs (MPL-2.0) is reference-only for SEC-05 and must not
+# become a dependency; no current resolved crate needs an exception.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "webauthn-rs"
+
 # No [[licenses.clarify]] entries: every resolved crates.io package
 # currently carries a licence expression satisfiable from the
 # allow-list above (rusqlite's bundled SQLite is public-domain C
@@ -31,7 +42,36 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# rand_core/getrandom arrive in two majors only via argon2's
+# password-hash 0.5 (rand_core 0.6 / getrandom 0.2) vs rand 0.10
+# (rand_core 0.10 / getrandom 0.4); skipped from the workspace
+# multiple-versions report, still denied per-crate below where a
+# single version is achievable.
+skip = [
+    { name = "rand_core" },
+    { name = "getrandom" },
+]
 highlight = "all"
+
+# One major version per crypto crate family anywhere in the graph.
+[[bans.deny]]
+name = "sha2"
+deny-multiple-versions = true
+[[bans.deny]]
+name = "digest"
+deny-multiple-versions = true
+[[bans.deny]]
+name = "argon2"
+deny-multiple-versions = true
+[[bans.deny]]
+name = "rand"
+deny-multiple-versions = true
+[[bans.deny]]
+name = "subtle"
+deny-multiple-versions = true
+[[bans.deny]]
+name = "password-hash"
+deny-multiple-versions = true
 
 [advisories]
 ignore = []

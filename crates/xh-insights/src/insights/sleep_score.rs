@@ -1,4 +1,4 @@
-use super::*;
+use super::{inv_ramp, mean, ramp, round1, stddev};
 use serde::Serialize;
 use xh_health::health::{parse_timestamp, timestamp_date, SleepSession, SleepStageKind};
 use xh_model::model::{date_weekday, day_number_to_date};
@@ -55,8 +55,7 @@ pub fn sleep_score_for(session: &SleepSession, history_incl: &[SleepSession]) ->
     }
     let dpts = ramp(asleep, 240.0, 450.0) * 50.0;
     contributors.push(format!(
-        "duration {:.0} min asleep ({:.0}/50 pts)",
-        asleep, dpts
+        "duration {asleep:.0} min asleep ({dpts:.0}/50 pts)"
     ));
     let mut total_w = 50.0f64;
     let mut acc = dpts;
@@ -208,7 +207,7 @@ pub fn sleep_consistency(sessions: &[SleepSession]) -> SleepConsistency {
     let midpoint = |s: &SleepSession| -> Option<(bool, f64)> {
         let a = parse_timestamp(&s.start_at)?;
         let b = parse_timestamp(&s.end_at)?;
-        let mid = (a + b) / 2;
+        let mid = i64::midpoint(a, b);
         let d = day_number_to_date(mid.div_euclid(86400));
         let wd = date_weekday(&d)?;
         Some((wd >= 6, (mid.rem_euclid(86400)) as f64 / 60.0))

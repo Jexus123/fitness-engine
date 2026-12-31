@@ -1,4 +1,4 @@
-use super::*;
+use super::{timestamp_date, Aggregation, HealthKind, HealthSample};
 use serde::Serialize;
 use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -53,8 +53,8 @@ pub fn summarize_kind(samples: &[HealthSample], kind: HealthKind) -> KindSummary
     let sum: f64 = vals.iter().sum();
     out.sum = Some(sum);
     out.avg = Some(sum / vals.len() as f64);
-    out.min = vals.iter().cloned().reduce(f64::min);
-    out.max = vals.iter().cloned().reduce(f64::max);
+    out.min = vals.iter().copied().reduce(f64::min);
+    out.max = vals.iter().copied().reduce(f64::max);
     if let Some(latest) = mine.iter().max_by(|a, b| a.start_at.cmp(&b.start_at)) {
         out.latest_value = Some(latest.value);
         out.latest_value2 = latest.value2;
@@ -89,8 +89,7 @@ pub fn daily_series(samples: &[HealthSample], kind: HealthKind) -> Vec<(String, 
                 Aggregation::Latest => day
                     .iter()
                     .max_by(|a, b| a.start_at.cmp(&b.start_at))
-                    .map(|s| s.value)
-                    .unwrap_or(0.0),
+                    .map_or(0.0, |s| s.value),
             };
             (date, value)
         })

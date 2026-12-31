@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, median, round1, window_values};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use xh_health::health::{HealthKind, HealthSample};
@@ -34,7 +34,7 @@ pub(crate) fn baseline_for_kind(
     let map = daily_map(samples, kind);
     let upto: Vec<(String, f64)> = map
         .iter()
-        .filter(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
+        .filter(|(d, _)| daynum(d).is_some_and(|n| n <= as_of_day))
         .map(|(d, v)| (d.clone(), *v))
         .collect();
     let (latest_date, latest_value) = match upto.last() {
@@ -64,7 +64,7 @@ pub(crate) fn baseline_for_kind(
                         HealthKind::RespiratoryRate if abs >= 2.0 =>
                             Some(format!("respiratory rate is {:.1}/min from your 28-day baseline ({:.1} {}) — a personal-pattern flag, not a diagnosis", abs, lv, info.unit)),
                         HealthKind::OxygenSaturation if abs <= -2.0 =>
-                            Some(format!("blood oxygen is {:.1} pts below your 28-day baseline ({:.1}%) — a personal-pattern flag, not a diagnosis", abs, lv)),
+                            Some(format!("blood oxygen is {abs:.1} pts below your 28-day baseline ({lv:.1}%) — a personal-pattern flag, not a diagnosis")),
                         HealthKind::SkinTemperature | HealthKind::SleepingWristTemperature if abs.abs() >= 1.0 =>
                             Some(format!("{} deviates {:.1} degC from your 28-day baseline ({:.1} {}) — a personal-pattern flag, not a diagnosis", info.name, abs, lv, info.unit)),
                         _ => None,

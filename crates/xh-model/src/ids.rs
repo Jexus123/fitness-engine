@@ -48,7 +48,7 @@ mod tests {
         assert!(a.bytes().all(|b| ALPHABET.contains(&b)));
         let later = Timestamp::from_unix_ms(1_700_000_000_001, 0);
         let b = new_ulid(later, [0u8; 10]);
-        assert!(a < b, "later timestamp must sort after: {} !< {}", a, b);
+        assert!(a < b, "later timestamp must sort after: {a} !< {b}");
         // Same millisecond, different entropy: distinct ids.
         let c = new_ulid(t0, [2u8; 10]);
         assert_ne!(a, c);
@@ -66,7 +66,7 @@ mod tests {
             rand[8] = (i & 0xff) as u8;
             rand[9] = ((i >> 8) & 0xff) as u8;
             let id = new_ulid(now, rand);
-            assert!(id > prev, "order broke at {}: {} <= {}", i, id, prev);
+            assert!(id > prev, "order broke at {i}: {id} <= {prev}");
             prev = id.clone();
             seen.insert(id);
         }

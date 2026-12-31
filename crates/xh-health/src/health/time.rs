@@ -21,7 +21,7 @@ pub fn parse_timestamp(s: &str) -> Option<i64> {
     let rest = s[19..].trim();
     if rest.starts_with('+') || rest.starts_with('-') {
         let sign: i64 = if rest.starts_with('-') { -1 } else { 1 };
-        let digits: String = rest[1..].chars().filter(|c| c.is_ascii_digit()).collect();
+        let digits: String = rest[1..].chars().filter(char::is_ascii_digit).collect();
         if digits.len() >= 4 {
             let oh: i64 = digits[..2].parse().ok()?;
             let om: i64 = digits[2..4].parse().ok()?;

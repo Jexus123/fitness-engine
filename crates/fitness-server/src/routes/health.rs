@@ -1,9 +1,18 @@
-use crate::common::*;
-use crate::db::health_repo::*;
-use crate::db::sessions::*;
+use crate::common::{
+    batch_item_count, check_batch_len, chrono_today, err, random_bytes, validate_json_limits,
+    ApiError,
+};
+use crate::db::health_repo::{
+    apply_assessment_batch, apply_dose_batch, apply_goal_batch, apply_lab_batch,
+    apply_medication_batch, apply_sample_batch, apply_sensor_batch, apply_sleep_batch,
+    apply_workout_batch, insert_health_sample, insert_health_sleep, insert_health_workout,
+    load_assessments, load_goals, load_health_characteristics, load_health_samples,
+    load_health_sleep, load_health_workouts, load_labs, load_medication_doses, load_medications,
+    load_sensor_records,
+};
+use crate::db::sessions::{load_activities, load_ring_goals, upsert_activity_preserve_steps};
 use crate::db::AppState;
-use crate::middleware::auth::*;
-use axum::body::Bytes;
+use crate::middleware::auth::auth_user;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -15,6 +24,7 @@ use fitness_core::{
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 
 pub(crate) async fn health(State(db): State<AppState>) -> Json<Value> {
     let conn = db.get();
@@ -256,7 +266,7 @@ pub(crate) async fn health_summary_handler(
     Query(q): Query<HealthDateQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let date = q.date.unwrap_or_else(chrono_today);
-    if timestamp_date(&format!("{}T00:00:00Z", date)).is_none() {
+    if timestamp_date(&format!("{date}T00:00:00Z")).is_none() {
         return Err(err(StatusCode::BAD_REQUEST, "date must be YYYY-MM-DD"));
     }
     let conn = db.get();
@@ -271,8 +281,8 @@ pub(crate) async fn health_summary_handler(
         date: date.clone(),
         move_kcal: derived.active_energy_kcal.unwrap_or(0.0),
         exercise_min: derived.exercise_min.unwrap_or(0.0),
-        stand_hours: derived.stand_min.map(|m| m / 60.0).unwrap_or(0.0),
-        steps: derived.steps.map(|s| s as u32).unwrap_or(0),
+        stand_hours: derived.stand_min.map_or(0.0, |m| m / 60.0),
+        steps: derived.steps.map_or(0, |s| s as u32),
     });
     let weekly_goals = load_ring_goals(&conn, &user.id);
     let goals = weekly_goals.for_date(&date);
@@ -432,22 +442,68 @@ pub(crate) async fn health_import_json_handler(
 pub(crate) async fn apple_xml_handler(
     State(db): State<AppState>,
     headers: HeaderMap,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Result<Json<Value>, ApiError> {
     let conn = db.get();
     let user = auth_user(&conn, &headers)?;
-    let text = String::from_utf8_lossy(&body);
+    // SEC-07/item 21: stream the upload to a spool file on disk and
+    // parse from there, instead of holding up to 64 MiB in memory.
+    // The route's DefaultBodyLimit (64 MiB) still caps the total.
+    let spool_dir = match &db.config.data_dir {
+        Some(dir) => std::path::PathBuf::from(dir).join("spool"),
+        None => std::env::temp_dir().join("fitness-spool"),
+    };
+    tokio::fs::create_dir_all(&spool_dir)
+        .await
+        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+    let mut nonce = String::with_capacity(16);
+    for b in random_bytes(8) {
+        let _ = write!(nonce, "{b:02x}");
+    }
+    let spool_path = spool_dir.join(format!("apple-xml-{}-{}.xml", std::process::id(), nonce));
+    let spool_result: Result<String, ApiError> = async {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncWriteExt;
+        let mut file = tokio::fs::File::create(&spool_path)
+            .await
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        let mut stream = body.into_data_stream();
+        let mut total: usize = 0;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| err(StatusCode::BAD_REQUEST, &e.to_string()))?;
+            total += chunk.len();
+            if total > 64 * 1024 * 1024 {
+                return Err(err(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "apple-xml import too large",
+                ));
+            }
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
+        drop(file);
+        tokio::fs::read_to_string(&spool_path)
+            .await
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))
+    }
+    .await;
+    let _ = tokio::fs::remove_file(&spool_path).await;
+    let text = spool_result?;
     let xml_text: String = if text.trim_start().starts_with('{') {
-        match serde_json::from_slice::<Value>(&body) {
+        match serde_json::from_str::<Value>(&text) {
             Ok(v) => v
                 .get("xml")
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string(),
-            Err(_) => text.into_owned(),
+            Err(_) => text.clone(),
         }
     } else {
-        text.into_owned()
+        text
     };
     if xml_text.trim().is_empty() {
         return Err(err(
@@ -461,8 +517,7 @@ pub(crate) async fn apple_xml_handler(
     for s in &parsed.samples {
         match insert_health_sample(&conn, &user.id, s) {
             Ok(true) => samples_inserted += 1,
-            Ok(false) => samples_skipped += 1,
-            Err(_) => samples_skipped += 1,
+            Ok(false) | Err(_) => samples_skipped += 1,
         }
     }
     let mut sleeps_inserted = 0usize;

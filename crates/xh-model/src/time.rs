@@ -33,6 +33,7 @@ impl Date {
     }
 
     /// The date `n` days after this one (negative `n` goes backwards).
+    #[must_use]
     pub fn add_days(&self, n: i64) -> Date {
         civil_from_days(self.to_day_number() + n)
     }
@@ -62,15 +63,15 @@ pub fn days_from_civil(y: i32, m: i64, d: i64) -> i64 {
     let mp = (m + 9) % 12;
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
+    era * 146_097 + doe - 719_468
 }
 
 /// Inverse of [`days_from_civil`].
 pub fn civil_from_days(z: i64) -> Date {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
@@ -107,7 +108,12 @@ impl Timestamp {
     /// legacy `parse_timestamp` naive-clock convention.
     ///
     /// Formula: days via [`days_from_civil`], then
-    /// `unix = days*86400 + h*3600 + min*60 + s - offset`.
+    /// `unix = days*86_400 + h*3600 + min*60 + s - offset`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HealthError::Parse`] when the input is not a valid
+    /// RFC 3339 date-time in an accepted shape.
     pub fn parse_rfc3339(s: &str) -> Result<Timestamp, HealthError> {
         let b = s.as_bytes();
         let digit = |i: usize| -> Result<i64, HealthError> {
@@ -166,10 +172,10 @@ impl Timestamp {
         let mut offset_min: i16 = 0;
         match b.get(idx) {
             None => {}
-            Some(b'Z') | Some(b'z') => {
+            Some(b'Z' | b'z') => {
                 idx += 1;
             }
-            Some(b'+') | Some(b'-') => {
+            Some(b'+' | b'-') => {
                 let sign: i64 = if b[idx] == b'-' { -1 } else { 1 };
                 idx += 1;
                 let oh = two(idx)?;
@@ -189,7 +195,7 @@ impl Timestamp {
         if idx != b.len() {
             return Err(parse_err(idx as u64, "trailing characters after timestamp"));
         }
-        let local_secs = date.to_day_number() * 86400 + hh * 3600 + mm * 60 + ss;
+        let local_secs = date.to_day_number() * 86_400 + hh * 3600 + mm * 60 + ss;
         let unix_secs = local_secs - offset_min as i64 * 60;
         Ok(Timestamp {
             unix_ms: unix_secs * 1000 + frac_ms,
@@ -253,6 +259,43 @@ mod tests {
         assert_eq!(frac.unix_ms % 1000, 250);
         let compact = Timestamp::parse_rfc3339("2026-07-01T12:00:00+0100").unwrap();
         assert_eq!(compact.offset_min, 60);
+    }
+
+    #[test]
+    fn dst_offsets_give_correct_instant_and_local_date() {
+        // Same local wall clock, summer (-04:00) vs winter (-05:00):
+        // local_date follows the written date in both cases, and the
+        // UTC instants differ by exactly the one-hour offset gap.
+        let summer = Timestamp::parse_rfc3339("2026-07-01T01:30:00-04:00").unwrap();
+        let winter = Timestamp::parse_rfc3339("2026-01-01T01:30:00-05:00").unwrap();
+        assert_eq!(summer.offset_min, -240);
+        assert_eq!(winter.offset_min, -300);
+        assert_eq!(
+            summer.local_date(),
+            Date {
+                y: 2026,
+                m: 7,
+                d: 1
+            }
+        );
+        assert_eq!(
+            winter.local_date(),
+            Date {
+                y: 2026,
+                m: 1,
+                d: 1
+            }
+        );
+        let summer_same_wall_winter_offset =
+            Timestamp::parse_rfc3339("2026-07-01T01:30:00-05:00").unwrap();
+        assert_eq!(
+            summer.unix_ms - summer_same_wall_winter_offset.unix_ms,
+            -3_600_000
+        );
+        assert_eq!(
+            summer_same_wall_winter_offset.local_date(),
+            summer.local_date()
+        );
     }
 
     #[test]

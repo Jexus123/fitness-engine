@@ -57,8 +57,8 @@ pub fn year_heatmap(
         .map(|n| {
             let date = day_number_to_date(n);
             let day = act.get(date.as_str());
-            let move_kcal = day.map(|d| d.move_kcal).unwrap_or(0.0);
-            let exercise_min = day.map(|d| d.exercise_min).unwrap_or(0.0);
+            let move_kcal = day.map_or(0.0, |d| d.move_kcal);
+            let exercise_min = day.map_or(0.0, |d| d.exercise_min);
             let workouts = workout_counts.get(&date).copied().unwrap_or(0);
             let points = move_kcal / 200.0 + exercise_min / 10.0 + workouts as f64;
             let level = if points <= 0.0 {
@@ -144,7 +144,7 @@ pub fn muscle_map(sessions: &[Session], catalog: &[Exercise], today: &str) -> Mu
                     if age < 30 {
                         sets_30d += hard;
                     }
-                    if last.as_ref().map(|(ln, _)| n > *ln).unwrap_or(true) {
+                    if last.as_ref().is_none_or(|(ln, _)| n > *ln) {
                         last = Some((n, s.date.clone()));
                     }
                 }
@@ -246,7 +246,7 @@ pub fn one_rm_curve(sessions: &[Session], exercise_id: &str) -> Vec<OneRmPoint> 
                         continue;
                     }
                     let Some(est) = epley_1rm(w, r) else { continue };
-                    if best.as_ref().map(|(be, _, _)| est > *be).unwrap_or(true) {
+                    if best.as_ref().is_none_or(|(be, _, _)| est > *be) {
                         best = Some((est, w, r));
                     }
                 }
@@ -535,26 +535,23 @@ mod tests {
         assert_eq!(heat.last().expect("last").date, "2026-12-30");
         assert_eq!(heat.last().expect("last").level, 4);
         assert_eq!(heat[heat.len() - 2].level, 0);
-        assert!(year_heatmap(&activities, &sessions, "bogus").is_empty());
+        assert_eq!(
+            year_heatmap(&activities, &sessions, "bogus"),
+            [] as [crate::progress::HeatCell; 0]
+        );
 
         let map = muscle_map(&sessions, &cat, "2026-12-30");
         let vol: Vec<Muscle> = map.volume.iter().map(|e| e.muscle).collect();
         let rec: Vec<Muscle> = map.recovering.iter().map(|e| e.muscle).collect();
         let untr: Vec<Muscle> = map.untrained.iter().map(|e| e.muscle).collect();
-        assert!(
-            vol.contains(&Muscle::Chest),
-            "chest trained today: {:?}",
-            vol
-        );
+        assert!(vol.contains(&Muscle::Chest), "chest trained today: {vol:?}");
         assert!(
             rec.contains(&Muscle::Quads),
-            "quads 12 days ago recovering: {:?}",
-            rec
+            "quads 12 days ago recovering: {rec:?}"
         );
         assert!(
             untr.contains(&Muscle::Back),
-            "back never trained untrained: {:?}",
-            untr
+            "back never trained untrained: {untr:?}"
         );
         let chest = map
             .volume
@@ -601,7 +598,10 @@ mod tests {
             curve[2]
         );
         assert!(curve[2].brzycki_kg.unwrap() > curve[2].weight_kg);
-        assert!(one_rm_curve(&sessions, "squat").is_empty());
+        assert_eq!(
+            one_rm_curve(&sessions, "squat"),
+            [] as [crate::progress::OneRmPoint; 0]
+        );
         let all = all_one_rm_curves(&sessions);
         assert!(all.contains_key("bench-press"));
 
@@ -657,7 +657,10 @@ mod tests {
         );
         let no_goal = body_weight_chart(&entries, None);
         assert!(no_goal.iter().all(|p| p.goal_kg.is_none()));
-        assert!(body_weight_chart(&[], Some(goal)).is_empty());
+        assert_eq!(
+            body_weight_chart(&[], Some(goal)),
+            [] as [crate::progress::BodyWeightPoint; 0]
+        );
         assert_eq!(body_weight_stats(&[]).count, 0);
     }
 }

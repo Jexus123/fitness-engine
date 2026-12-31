@@ -1,6 +1,7 @@
-use super::*;
+use super::{parse_timestamp, valid_timestamp, HealthKind};
 use crate::auth::sha256_hex;
 use serde::{Deserialize, Serialize};
+use xh_model::HealthError;
 /// One measured/logged health sample. `value2` carries the paired second
 /// reading for blood pressure (diastolic, mmHg) and is unused otherwise.
 /// `external_id` is the source system's dedup key when known; the server
@@ -70,7 +71,15 @@ pub(crate) fn convert_unit(
     value2: Option<f64>,
     unit: &str,
 ) -> Option<(f64, Option<f64>)> {
-    use HealthKind::*;
+    use HealthKind::{
+        ActiveEnergy, AtrialFibrillationBurden, BasalBodyTemperature, BasalEnergy, BloodGlucose,
+        BloodPressure, BodyFatPercent, BodyMass, BodyTemperature, BodyWaterMass, BoneMass,
+        CyclingSpeed, DietaryEnergy, Distance, ElevationGained, ExerciseTime, Height, Hydration,
+        LeanBodyMass, MindfulMinutes, OxygenSaturation, RunningSpeed, RunningStrideLength,
+        SixMinuteWalkDistance, SkinTemperature, SleepingWristTemperature, Speed, StairAscentSpeed,
+        StairDescentSpeed, StandTime, TotalEnergy, WaistCircumference, WalkingAsymmetryPercent,
+        WalkingDoubleSupportPercent, WalkingSpeed, WalkingSteadiness, WalkingStepLength,
+    };
     let u = unit.trim().to_lowercase();
     if u.is_empty() {
         return Some((value, value2));
@@ -85,7 +94,7 @@ pub(crate) fn convert_unit(
     };
     let mass = |v: f64, u: &str| match u {
         "kg" | "kilogram" | "kilograms" => Some(v),
-        "lb" | "lbs" | "pound" | "pounds" => Some(v * 0.45359237),
+        "lb" | "lbs" | "pound" | "pounds" => Some(v * 0.453_592_37),
         "g" | "gram" | "grams" => Some(v / 1000.0),
         _ => None,
     };
@@ -206,55 +215,75 @@ pub(crate) fn convert_unit(
 }
 
 /// Validate a sample and rewrite it in canonical units. Returns the
-/// canonicalised sample or a human-readable rejection reason.
-pub fn validate_sample(mut s: HealthSample) -> Result<HealthSample, String> {
+/// canonicalised sample or a typed [`HealthError`] (FND-04): invalid
+/// timestamps/units/values are `Invalid`, out-of-range magnitudes are
+/// `OutOfRange` (422 at the server boundary).
+pub fn validate_sample(mut s: HealthSample) -> Result<HealthSample, HealthError> {
     if !valid_timestamp(&s.start_at) {
-        return Err(format!(
-            "invalid start_at {:?} (expected ISO 8601 date-time)",
-            s.start_at
-        ));
+        return Err(HealthError::Invalid {
+            field: "start_at",
+            reason: format!(
+                "invalid start_at {:?} (expected ISO 8601 date-time)",
+                s.start_at
+            ),
+        });
     }
     if let Some(end) = &s.end_at {
         if !valid_timestamp(end) {
-            return Err(format!(
-                "invalid end_at {:?} (expected ISO 8601 date-time)",
-                end
-            ));
+            return Err(HealthError::Invalid {
+                field: "end_at",
+                reason: format!("invalid end_at {end:?} (expected ISO 8601 date-time)"),
+            });
         }
         if parse_timestamp(end) < parse_timestamp(&s.start_at) {
-            return Err("end_at is before start_at".to_string());
+            return Err(HealthError::Invalid {
+                field: "end_at",
+                reason: "end_at is before start_at".to_string(),
+            });
         }
     }
-    if !s.value.is_finite() || s.value2.map(|v| !v.is_finite()).unwrap_or(false) {
-        return Err("value must be a finite number".to_string());
+    if !s.value.is_finite() || s.value2.is_some_and(|v| !v.is_finite()) {
+        return Err(HealthError::Invalid {
+            field: "value",
+            reason: "value must be a finite number".to_string(),
+        });
     }
-    let (v, v2) = convert_unit(s.kind, s.value, s.value2, &s.unit)
-        .ok_or_else(|| format!("unsupported unit {:?} for {}", s.unit, s.kind.as_str()))?;
+    let (v, v2) =
+        convert_unit(s.kind, s.value, s.value2, &s.unit).ok_or_else(|| HealthError::Invalid {
+            field: "unit",
+            reason: format!("unsupported unit {:?} for {}", s.unit, s.kind.as_str()),
+        })?;
     s.value = v;
     s.value2 = v2;
     s.unit = s.kind.info().unit;
     let info = s.kind.info();
     if s.kind == HealthKind::BloodPressure {
-        let dia = s
-            .value2
-            .ok_or("blood_pressure_mmhg needs value2 (diastolic mmHg)")?;
+        let dia = s.value2.ok_or_else(|| HealthError::Invalid {
+            field: "value2",
+            reason: "blood_pressure_mmhg needs value2 (diastolic mmHg)".to_string(),
+        })?;
         if s.value < info.min || s.value > info.max || dia < 20.0 || dia > 200.0 {
-            return Err(format!(
-                "blood pressure out of range (systolic {}..{}, diastolic 20..200)",
-                info.min, info.max
-            ));
+            return Err(HealthError::Invalid {
+                field: "blood_pressure",
+                reason: format!(
+                    "blood pressure out of range (systolic {}..{}, diastolic 20..200)",
+                    info.min, info.max
+                ),
+            });
         }
         if s.value < dia {
-            return Err("systolic must be >= diastolic".to_string());
+            return Err(HealthError::Invalid {
+                field: "value",
+                reason: "systolic must be >= diastolic".to_string(),
+            });
         }
     } else if s.value < info.min || s.value > info.max {
-        return Err(format!(
-            "{} value {} outside {}..{}",
-            s.kind.as_str(),
-            s.value,
-            info.min,
-            info.max
-        ));
+        return Err(HealthError::OutOfRange {
+            field: s.kind.as_str(),
+            min: info.min,
+            max: info.max,
+            got: s.value,
+        });
     }
     s.source = s.source.trim().to_string();
     Ok(s)

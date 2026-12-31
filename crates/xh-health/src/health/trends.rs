@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_series, timestamp_date, HealthKind, HealthSample, HealthWorkout, SleepSession};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use xh_model::model::date_to_day_number;
@@ -175,10 +175,7 @@ pub(crate) fn latest_of(
     samples
         .iter()
         .filter(|s| {
-            s.kind == kind
-                && date
-                    .map(|d| timestamp_date(&s.start_at).as_deref() == Some(d))
-                    .unwrap_or(true)
+            s.kind == kind && date.is_none_or(|d| timestamp_date(&s.start_at).as_deref() == Some(d))
         })
         .max_by(|a, b| a.start_at.cmp(&b.start_at))
         .map(|s| s.value)
@@ -190,7 +187,12 @@ pub fn day_summary(
     workouts: &[HealthWorkout],
     date: &str,
 ) -> DayHealthSummary {
-    use HealthKind::*;
+    use HealthKind::{
+        ActiveEnergy, BasalEnergy, BloodGlucose, BloodPressure, BodyFatPercent, BodyMass,
+        BodyTemperature, DietaryEnergy, Distance, ElevationGained, ExerciseTime, FlightsClimbed,
+        HeartRate, HrvRmssd, HrvSdnn, Hydration, MindfulMinutes, OxygenSaturation, PushCount,
+        RespiratoryRate, RestingHeartRate, SkinTemperature, StandTime, Steps, Vo2Max,
+    };
     let bp: Vec<&HealthSample> = samples
         .iter()
         .filter(|s| s.kind == BloodPressure && timestamp_date(&s.start_at).as_deref() == Some(date))
@@ -263,7 +265,7 @@ pub fn day_summary(
         } else {
             Some(todays_sleeps.iter().map(|s| s.core_minutes()).sum())
         },
-        sleep_efficiency: todays_sleeps.iter().filter_map(|s| s.efficiency()).next(),
+        sleep_efficiency: todays_sleeps.iter().find_map(|s| s.efficiency()),
         workouts: Some(
             workouts
                 .iter()

@@ -18,8 +18,17 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Format check
         run: cargo fmt --all -- --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets
+      - name: No file over 800 lines (FND-01)
+        run: |
+          bad=$(find crates -name '*.rs' -exec wc -l {} + | awk '$1 > 800 {print}')
+          if [ -n "$bad" ]; then echo "$bad"; exit 1; fi
+      - name: No inline style= in the PWA (SEC-06 strict CSP)
+        run: |
+          if grep -rn 'style=' crates/fitness-server/web/*.js crates/fitness-server/web/*.html; then
+            echo "inline style= found; use CSS classes"; exit 1
+          fi
+      - name: Clippy (pedantic, item 27)
+        run: cargo clippy --workspace --all-targets -- -D warnings -W clippy::pedantic
       - name: Test
         run: cargo test --workspace
 

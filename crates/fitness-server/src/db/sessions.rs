@@ -13,13 +13,15 @@ pub(crate) fn session_owner(conn: &Connection, id: &str) -> Option<String> {
 }
 
 pub(crate) fn load_sessions(conn: &Connection, profile_id: &str) -> Vec<Session> {
-    let mut stmt = conn
-        .prepare("SELECT data FROM sessions WHERE profile_id=?1 ORDER BY date, id")
-        .expect("prepare sessions");
-    let rows = stmt
-        .query_map(params![profile_id], |row| row.get::<_, String>(0))
-        .expect("query sessions");
-    rows.filter_map(|r| r.ok())
+    let Ok(mut stmt) =
+        conn.prepare("SELECT data FROM sessions WHERE profile_id=?1 ORDER BY date, id")
+    else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params![profile_id], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok)
         .filter_map(|s| serde_json::from_str(&s).ok())
         .collect()
 }
@@ -38,37 +40,37 @@ pub(crate) fn load_session_by_id(conn: &Connection, profile_id: &str, id: &str) 
 }
 
 pub(crate) fn load_body_weights(conn: &Connection, profile_id: &str) -> Vec<BodyWeightEntry> {
-    let mut stmt = conn
+    let Ok(mut stmt) = conn
         .prepare("SELECT date,weight_kg,note FROM body_weights WHERE profile_id=?1 ORDER BY date")
-        .expect("prepare body_weights");
-    let rows = stmt
-        .query_map(params![profile_id], |row| {
-            Ok(BodyWeightEntry {
-                date: row.get(0)?,
-                weight_kg: row.get(1)?,
-                note: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-            })
+    else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params![profile_id], |row| {
+        Ok(BodyWeightEntry {
+            date: row.get(0)?,
+            weight_kg: row.get(1)?,
+            note: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
         })
-        .expect("query body_weights");
-    rows.filter_map(|r| r.ok()).collect()
+    }) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
 pub(crate) fn load_activities(conn: &Connection, profile_id: &str) -> Vec<DayActivity> {
-    let mut stmt = conn
-        .prepare("SELECT date,move_kcal,exercise_min,stand_hours,steps FROM activities WHERE profile_id=?1 ORDER BY date")
-        .expect("prepare activities");
-    let rows = stmt
-        .query_map(params![profile_id], |row| {
-            Ok(DayActivity {
-                date: row.get(0)?,
-                move_kcal: row.get(1)?,
-                exercise_min: row.get(2)?,
-                stand_hours: row.get(3)?,
-                steps: row.get(4)?,
-            })
+    let Ok(mut stmt) = conn.prepare("SELECT date,move_kcal,exercise_min,stand_hours,steps FROM activities WHERE profile_id=?1 ORDER BY date") else { return Vec::new() };
+    let Ok(rows) = stmt.query_map(params![profile_id], |row| {
+        Ok(DayActivity {
+            date: row.get(0)?,
+            move_kcal: row.get(1)?,
+            exercise_min: row.get(2)?,
+            stand_hours: row.get(3)?,
+            steps: row.get(4)?,
         })
-        .expect("query activities");
-    rows.filter_map(|r| r.ok()).collect()
+    }) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
 pub(crate) fn upsert_session(
@@ -96,7 +98,7 @@ pub(crate) fn upsert_session(
     Ok(())
 }
 
-/// Per-user ring goals (item 18): stored WeeklyRingGoals JSON per
+/// Per-user ring goals (item 18): stored `WeeklyRingGoals` JSON per
 /// profile. `RingGoals::default()` is only the new-user starting point.
 pub(crate) fn load_ring_goals(conn: &Connection, profile_id: &str) -> WeeklyRingGoals {
     let data: Option<String> = conn

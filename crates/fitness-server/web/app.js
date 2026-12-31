@@ -8,23 +8,23 @@ let restRemaining = 90;
 let guided = null;
 let editingId = null;
 
-const TOKEN_KEY = "fitness_token";
-function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; } }
-function setToken(token) { try { if (token) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ } }
+/* SEC-03/item 17: the session token travels only in the HttpOnly
+   cookie; the PWA never sees or stores it. Unsafe requests carry
+   X-Requested-With (SEC-04 CSRF) and rely on the same-origin cookie. */
 let authUser = null;
 let appInitialized = false;
 
 async function api(path, options) {
   const opts = Object.assign({}, options || {});
   const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
-  const token = getToken();
-  if (token) headers.Authorization = "Bearer " + token;
+  const method = (opts.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") headers["X-Requested-With"] = "fitness";
+  opts.credentials = "same-origin";
   opts.headers = headers;
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && path.indexOf("/api/auth/") !== 0) {
-      setToken("");
       showAuthGate("Your session has expired. Sign in again.");
     }
     throw new Error(data.error || ("Request failed: " + res.status));
@@ -74,7 +74,6 @@ function initApp() {
   if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(() => {}); }
 }
 function finishAuth(data) {
-  if (data && data.token) setToken(data.token);
   setAuthMessage("");
   showApp((data && data.user) || {});
 }
@@ -122,7 +121,7 @@ if (passkeyBtn0) passkeyBtn0.addEventListener("click", async () => {
 const logoutBtn0 = $("#logoutBtn");
 if (logoutBtn0) logoutBtn0.addEventListener("click", async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (e) { /* clear locally either way */ }
-  setToken("");
+  try { localStorage.removeItem("fitness_token"); } catch (e) { /* legacy cleanup */ }
   showAuthGate("");
 });
 function fmtTime(sec) {
@@ -674,7 +673,7 @@ async function loadHealth() {
     if (todayEl) todayEl.innerHTML = rows.map((r) => "<div class='health-row'><span>" + esc(r[0]) + "</span><b>" + esc(r[1]) + "</b></div>").join("");
     const flags = s.flags || [];
     if (flags.length && todayEl) {
-      todayEl.innerHTML += "<p class='muted small' style='margin-top:10px'>" + flags.slice(-3).map((f) => esc(f.note || f.label)).join(" · ") + "</p>";
+      todayEl.innerHTML += "<p class='muted small mt10'>" + flags.slice(-3).map((f) => esc(f.note || f.label)).join(" · ") + "</p>";
     }
     const rec = await api("/api/health/samples?limit=15");
     const recEl = $("#healthRecent");
@@ -724,11 +723,11 @@ async function loadHealthInsights() {
   let html = rows.map((x) => "<div class='health-row'><span>" + esc(x[0]) + "</span><b>" + esc(x[1]) + "</b></div>").join("");
   const bullets = r.insights || [];
   if (bullets.length) {
-    html += "<p class='muted small' style='margin-top:10px'>Insights</p>" + bullets.map((b) => "<div class='health-row'><span>" + esc(b.severity) + "</span><b style='font-weight:400;text-align:right;max-width:70%'>" + esc(b.text) + "</b></div>").join("");
+    html += "<p class='muted small mt10'>Insights</p>" + bullets.map((b) => "<div class='health-row'><span>" + esc(b.severity) + "</span><b class='health-insight-text'>" + esc(b.text) + "</b></div>").join("");
   }
   const cats = (r.longevity && r.longevity.categories) || [];
   if (cats.length) {
-    html += "<p class='muted small' style='margin-top:10px'>Longevity categories (own transparent roll-up)</p>" + cats.map((c) => "<div class='health-row'><span>" + esc(c.name) + "</span><b>" + esc(c.score == null ? "not enough data" : fmtOpt(c.score) + "/100 · " + c.status) + "</b></div>").join("");
+    html += "<p class='muted small mt10'>Longevity categories (own transparent roll-up)</p>" + cats.map((c) => "<div class='health-row'><span>" + esc(c.name) + "</span><b>" + esc(c.score == null ? "not enough data" : fmtOpt(c.score) + "/100 · " + c.status) + "</b></div>").join("");
     if (r.longevity.health_age_gap != null) html += "<p class='muted small'>Health-age gap experiment: " + esc(String(r.longevity.health_age_gap)) + " y (" + esc(r.longevity.gap_label) + ")</p>";
   }
   el.innerHTML = html || "<p class='muted'>Log some readings and insights will appear here.</p>";
@@ -740,7 +739,7 @@ async function loadXenStatus() {
   const live = caps.filter((c) => c.available).map((c) => c.name);
   let html = "<div class='health-row'><span>Platform</span><b>" + esc(r.platform || "?") + " · " + esc(r.device_model || "unknown") + "</b></div>";
   html += "<div class='health-row'><span>Live sensor capture (HAL)</span><b>" + (r.live_capture_available ? esc(live.join(", ") || "on") : "unavailable on this device") + "</b></div>";
-  html += "<p class='muted small' style='margin-top:8px'>" + esc(r.note || "") + "</p>";
+  html += "<p class='muted small mt8'>" + esc(r.note || "") + "</p>";
   html += "<p class='muted small'>Agent MCP: POST /mcp — tools/list shows " + caps.length + " sensor capabilities plus the full read/write tool catalogue for catalogue, sessions, health, insights, export/import.</p>";
   el.innerHTML = html;
 }
@@ -762,7 +761,7 @@ async function loadMedLists() {
     try {
       const a = await api("/api/health/medications/adherence?days=30");
       const items = a.adherence || [];
-      adEl.innerHTML = items.length ? "<p class='muted small' style='margin-top:10px'>Adherence (30d)</p>" + items.map((x) => "<div class='health-row'><span>" + esc(x.medication) + "</span><b>" + esc(x.taken_doses) + "/" + esc(x.expected_doses) + (x.percent == null ? "" : " · " + fmtOpt(x.percent) + "%") + "</b></div>").join("") : "";
+      adEl.innerHTML = items.length ? "<p class='muted small mt10'>Adherence (30d)</p>" + items.map((x) => "<div class='health-row'><span>" + esc(x.medication) + "</span><b>" + esc(x.taken_doses) + "/" + esc(x.expected_doses) + (x.percent == null ? "" : " · " + fmtOpt(x.percent) + "%") + "</b></div>").join("") : "";
     } catch (e) { adEl.innerHTML = ""; }
   }
 }
@@ -905,7 +904,7 @@ const healthExportBtn0 = $("#healthExportBtn");
 if (healthExportBtn0) {
   healthExportBtn0.addEventListener("click", async () => {
     try {
-      const res = await fetch("/api/health/export", { headers: { Authorization: "Bearer " + getToken() } });
+      const res = await fetch("/api/health/export", { credentials: "same-origin" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Export failed");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
@@ -1039,7 +1038,7 @@ const clinicianReportBtn0 = $("#clinicianReportBtn");
 if (clinicianReportBtn0) {
   clinicianReportBtn0.addEventListener("click", async () => {
     try {
-      const res = await fetch("/api/health/clinician-report?days=30", { headers: { Authorization: "Bearer " + getToken() } });
+      const res = await fetch("/api/health/clinician-report?days=30", { credentials: "same-origin" });
       if (!res.ok) throw new Error("Report failed");
       const text = await res.text();
       const blob = new Blob([text], { type: "text/markdown" });
@@ -1058,12 +1057,11 @@ if (clinicianReportBtn0) {
 
 /* ---------- init ---------- */
 async function boot() {
-  if (!getToken()) { showAuthGate(""); return; }
   try {
     const me = await api("/api/auth/me");
     showApp(me.user || {});
   } catch (e) {
-    setToken("");
+    try { localStorage.removeItem("fitness_token"); } catch (e) { /* legacy cleanup */ }
     showAuthGate("Sign in to continue.");
   }
 }

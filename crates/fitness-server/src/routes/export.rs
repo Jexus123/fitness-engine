@@ -1,9 +1,19 @@
-use crate::common::*;
-use crate::db::exercises::*;
-use crate::db::health_repo::*;
-use crate::db::sessions::*;
+use crate::common::{
+    batch_item_count, check_batch_len, chrono_today, validate_json_limits, ApiError,
+};
+use crate::db::exercises::{insert_exercise_new, load_catalog_for};
+use crate::db::health_repo::{
+    apply_assessment_batch, apply_dose_batch, apply_goal_batch, apply_lab_batch,
+    apply_medication_batch, apply_sample_batch, apply_sensor_batch, apply_sleep_batch,
+    apply_workout_batch, load_assessments, load_goals, load_health_characteristics,
+    load_health_samples, load_health_sleep, load_health_workouts, load_labs, load_medication_doses,
+    load_medications, load_sensor_records,
+};
+use crate::db::sessions::{
+    load_activities, load_body_weights, load_sessions, session_owner, upsert_session,
+};
 use crate::db::AppState;
-use crate::middleware::auth::*;
+use crate::middleware::auth::auth_user;
 use axum::extract::State;
 use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
@@ -14,6 +24,7 @@ use fitness_core::{
 };
 use rusqlite::params;
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 
 pub(crate) async fn export_handler(
     State(db): State<AppState>,
@@ -64,8 +75,9 @@ pub(crate) async fn export_sessions_csv(
             for e in &b.exercises {
                 for set in &e.sets {
                     let f = |v: Option<f64>| v.map(|x| x.to_string()).unwrap_or_default();
-                    out.push_str(&format!(
-                        "{},{},{},{},{},{},{},{},{},{}\n",
+                    let _ = writeln!(
+                        out,
+                        "{},{},{},{},{},{},{},{},{},{}",
                         csv_escape(&s.date),
                         csv_escape(&s.title),
                         csv_escape(&e.name),
@@ -75,8 +87,8 @@ pub(crate) async fn export_sessions_csv(
                         f(set.rpe),
                         f(set.rir),
                         format!("{:?}", set.kind).to_lowercase(),
-                        if set.done { "true" } else { "false" },
-                    ));
+                        if set.done { "true" } else { "false" }
+                    );
                 }
             }
         }
@@ -115,10 +127,7 @@ pub(crate) async fn import_full_handler(
     }
     for item in arr("sessions") {
         if let Ok(s) = serde_json::from_value::<Session>(item) {
-            if session_owner(&conn, &s.id)
-                .map(|o| o != user.id)
-                .unwrap_or(false)
-            {
+            if session_owner(&conn, &s.id).is_some_and(|o| o != user.id) {
                 continue;
             }
             if upsert_session(&conn, &user.id, &s).is_ok() {

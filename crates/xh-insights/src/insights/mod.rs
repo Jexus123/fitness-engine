@@ -57,7 +57,7 @@ fn median(xs: &[f64]) -> Option<f64> {
     Some(if n % 2 == 1 {
         v[n / 2]
     } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
+        f64::midpoint(v[n / 2 - 1], v[n / 2])
     })
 }
 fn stddev(xs: &[f64]) -> Option<f64> {
@@ -123,7 +123,7 @@ fn latest_data_day(samples: &[HealthSample], sleeps: &[SleepSession]) -> Option<
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
-fn dedup_ext(source: &str, external_id: &Option<String>, fallback: String) -> String {
+fn dedup_ext(source: &str, external_id: Option<&str>, fallback: &str) -> String {
     if let Some(ext) = external_id {
         if !ext.trim().is_empty() {
             let src = if source.trim().is_empty() {
@@ -158,7 +158,10 @@ pub use longevity::{longevity, LongevityCategory, LongevityReport};
 pub use meds::{
     adherence, validate_dose, validate_medication, Adherence, Medication, MedicationDose,
 };
-pub use mental::{assessment_band, validate_assessment, MentalAssessment, PHQ9_SAFETY_MESSAGE};
+pub use mental::{
+    assessment_band, crisis_line_for_locale, validate_assessment, MentalAssessment, CRISIS_LINES,
+    PHQ9_SAFETY_MESSAGE,
+};
 pub use mobility::{mobility_trends, MobilityTrend};
 pub use race::{
     daniels_gilbert_cost_ml_kg_min, daniels_gilbert_pct, daniels_gilbert_time_min, race_predictor,

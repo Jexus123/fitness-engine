@@ -34,9 +34,10 @@ pub struct VolumeLandmarks {
 pub fn volume_landmarks(muscle: Muscle) -> VolumeLandmarks {
     let (mev, mav, mrv) = match muscle {
         Muscle::Chest | Muscle::Back => (10, 16, 22),
-        Muscle::Quads | Muscle::Hamstrings | Muscle::Glutes => (8, 14, 20),
+        Muscle::Quads | Muscle::Hamstrings | Muscle::Glutes | Muscle::Biceps | Muscle::Triceps => {
+            (8, 14, 20)
+        }
         Muscle::Shoulders => (8, 14, 22),
-        Muscle::Biceps | Muscle::Triceps => (8, 14, 20),
         Muscle::Calves | Muscle::Forearms | Muscle::Abs | Muscle::Obliques => (6, 12, 16),
         Muscle::Adductors | Muscle::Neck => (4, 8, 12),
         Muscle::FullBody | Muscle::Cardio | Muscle::Other => (0, 0, 0),
@@ -110,7 +111,7 @@ fn rep_scheme(goal: Goal) -> (u32, u32, u32) {
 
 #[allow(clippy::type_complexity)]
 fn split_for_days(days: u8) -> (&'static str, Vec<(&'static str, Vec<Muscle>, Option<u8>)>) {
-    use Muscle::*;
+    use Muscle::{Back, Biceps, Calves, Chest, Glutes, Hamstrings, Quads, Shoulders, Triceps};
     match days.clamp(2, 6) {
         2 => (
             "Full Body (2-day rotation)",
@@ -203,7 +204,7 @@ fn compound_score(name: &str) -> i32 {
 /// goal, days, session length, equipment and experience.
 pub fn generate_plan(catalog: &[Exercise], req: &PlanRequest) -> GeneratedPlan {
     let (sets_per_exercise, low, high) = rep_scheme(req.goal);
-    let target_reps = (low + high) / 2;
+    let target_reps = u32::midpoint(low, high);
     let ex_per_muscle = if req.session_minutes > 0 && req.session_minutes <= 45 {
         1
     } else {
@@ -220,7 +221,7 @@ pub fn generate_plan(catalog: &[Exercise], req: &PlanRequest) -> GeneratedPlan {
 
     for (title, muscles, weekday) in &days {
         let mut block = Block {
-            name: format!("{} work", title),
+            name: format!("{title} work"),
             mode: ExecutionMode::Sequential,
             exercises: Vec::new(),
         };
@@ -308,8 +309,7 @@ pub fn muscle_load(session: &Session, catalog: &[Exercise]) -> Vec<(Muscle, u32,
             let primary = catalog
                 .iter()
                 .find(|c| c.id == e.exercise_id)
-                .map(|c| c.primary)
-                .unwrap_or(Muscle::Other);
+                .map_or(Muscle::Other, |c| c.primary);
             let hard = e.sets.iter().filter(|s| s.kind.is_hard_set()).count() as u32;
             *counts.entry(primary).or_insert(0) += hard;
         }
@@ -392,7 +392,7 @@ impl GuidedSession {
                 else {
                     continue;
                 };
-                for set in e.sets.iter_mut() {
+                for set in &mut e.sets {
                     if set.kind.is_hard_set() && set.weight_kg.is_none() {
                         if *w > 0.0 {
                             set.weight_kg = Some(*w);

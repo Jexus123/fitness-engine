@@ -432,7 +432,7 @@ impl Session {
             .flat_map(|b| b.exercises.iter())
             .flat_map(|e| e.sets.iter())
             .filter(|s| s.kind.is_hard_set())
-            .map(|s| s.tonnage())
+            .map(WorkoutSet::tonnage)
             .sum()
     }
 
@@ -511,7 +511,7 @@ pub fn date_to_day_number(date: &str) -> Option<i64> {
     let mp = (m + 9) % 12;
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146097 + doe - 719468)
+    Some(era * 146_097 + doe - 719_468)
 }
 
 /// Weekday for YYYY-MM-DD, Monday = 1 .. Sunday = 7.
@@ -521,20 +521,20 @@ pub fn date_weekday(date: &str) -> Option<u8> {
     Some((((days + 3).rem_euclid(7)) + 1) as u8)
 }
 
-/// Inverse of date_to_day_number: days since 1970-01-01 -> YYYY-MM-DD
+/// Inverse of `date_to_day_number`: days since 1970-01-01 -> YYYY-MM-DD
 /// (Howard Hinnant's civil-from-days algorithm).
 pub fn day_number_to_date(days: i64) -> String {
-    let z = days + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let y = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{:04}-{:02}-{:02}", y, m, d)
+    format!("{y:04}-{m:02}-{d:02}")
 }
 
 /// How the next session is chosen: a weekday routine (openGym) or a rotation.
@@ -561,6 +561,27 @@ impl Schedule {
             }
         }
     }
+}
+
+/// One day's logged activity (ring inputs). Shared by the strength
+/// rings engine and the health importers, so it lives in `xh-model`
+/// and neither domain crate depends on the other (item 31).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DayActivity {
+    /// Calendar date `YYYY-MM-DD`.
+    pub date: String,
+    /// Move-ring energy in kcal.
+    #[serde(default)]
+    pub move_kcal: f64,
+    /// Exercise-ring minutes.
+    #[serde(default)]
+    pub exercise_min: f64,
+    /// Stand-ring hours.
+    #[serde(default)]
+    pub stand_hours: f64,
+    /// Step count for the day.
+    #[serde(default)]
+    pub steps: u32,
 }
 
 #[cfg(test)]

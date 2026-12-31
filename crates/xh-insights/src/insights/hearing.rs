@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, round1, window_values};
 use serde::Serialize;
 use xh_health::health::{HealthKind, HealthSample};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -9,8 +9,8 @@ pub struct HearingDose {
     /// window's daily values with readings (dB scale this kind stores).
     pub avg_db: Option<f64>,
     pub max_daily_db: Option<f64>,
-    /// NIOSH dose % = sum(t_i / T_allowed(L_i)) * 100 over the window,
-    /// T_allowed from 85 dBA/8h with a 3 dB exchange rate. Flagged >=100%.
+    /// NIOSH dose % = `sum(t_i` / `T_allowed(L_i)`) * 100 over the window,
+    /// `T_allowed` from 85 dBA/8h with a 3 dB exchange rate. Flagged >=100%.
     pub niosh_dose_percent: Option<f64>,
     /// WHO weekly guidance reference: <=80 dB(A) over 40 h for adults
     /// (<=75 dB for children) \u{2014} noted, not converted from daily values.

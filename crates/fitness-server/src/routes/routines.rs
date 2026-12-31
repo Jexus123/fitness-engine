@@ -1,7 +1,7 @@
-use crate::common::*;
-use crate::db::sessions::*;
+use crate::common::{err, ApiError};
+use crate::db::sessions::load_body_weights;
 use crate::db::AppState;
-use crate::middleware::auth::*;
+use crate::middleware::auth::auth_user;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;

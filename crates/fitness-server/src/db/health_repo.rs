@@ -1,4 +1,4 @@
-use crate::common::*;
+use crate::common::{err, ApiError};
 use axum::http::StatusCode;
 use axum::Json;
 use fitness_core::{
@@ -27,35 +27,31 @@ pub(crate) fn row_health_sample(row: &rusqlite::Row) -> rusqlite::Result<HealthS
 }
 
 pub(crate) fn load_health_samples(conn: &Connection, profile_id: &str) -> Vec<HealthSample> {
-    let mut stmt = conn
-        .prepare("SELECT id,kind,start_at,end_at,value,value2,unit,source,external_id,note FROM health_samples WHERE profile_id=?1 ORDER BY start_at, id")
-        .expect("prepare health_samples");
-    let rows = stmt
-        .query_map(params![profile_id], row_health_sample)
-        .expect("query health_samples");
-    rows.filter_map(|r| r.ok()).collect()
+    let Ok(mut stmt) = conn.prepare("SELECT id,kind,start_at,end_at,value,value2,unit,source,external_id,note FROM health_samples WHERE profile_id=?1 ORDER BY start_at, id") else { return Vec::new() };
+    let Ok(rows) = stmt.query_map(params![profile_id], row_health_sample) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
 pub(crate) fn load_health_sleep(conn: &Connection, profile_id: &str) -> Vec<SleepSession> {
-    let mut stmt = conn
-        .prepare("SELECT id,start_at,end_at,source,external_id,note,stages_json,is_nap FROM health_sleep_sessions WHERE profile_id=?1 ORDER BY start_at, id")
-        .expect("prepare health_sleep_sessions");
-    let rows = stmt
-        .query_map(params![profile_id], |row| {
-            let stages_json: String = row.get(6)?;
-            Ok(SleepSession {
-                id: row.get(0)?,
-                start_at: row.get(1)?,
-                end_at: row.get(2)?,
-                stages: serde_json::from_str(&stages_json).unwrap_or_default(),
-                is_nap: row.get::<_, i64>(7).unwrap_or(0) != 0,
-                source: row.get(3)?,
-                external_id: row.get(4)?,
-                note: row.get(5)?,
-            })
+    let Ok(mut stmt) = conn.prepare("SELECT id,start_at,end_at,source,external_id,note,stages_json,is_nap FROM health_sleep_sessions WHERE profile_id=?1 ORDER BY start_at, id") else { return Vec::new() };
+    let Ok(rows) = stmt.query_map(params![profile_id], |row| {
+        let stages_json: String = row.get(6)?;
+        Ok(SleepSession {
+            id: row.get(0)?,
+            start_at: row.get(1)?,
+            end_at: row.get(2)?,
+            stages: serde_json::from_str(&stages_json).unwrap_or_default(),
+            is_nap: row.get::<_, i64>(7).unwrap_or(0) != 0,
+            source: row.get(3)?,
+            external_id: row.get(4)?,
+            note: row.get(5)?,
         })
-        .expect("query health_sleep_sessions");
-    rows.filter_map(|r| r.ok()).collect()
+    }) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
 pub(crate) fn row_health_workout(row: &rusqlite::Row) -> rusqlite::Result<HealthWorkout> {
@@ -76,13 +72,11 @@ pub(crate) fn row_health_workout(row: &rusqlite::Row) -> rusqlite::Result<Health
 }
 
 pub(crate) fn load_health_workouts(conn: &Connection, profile_id: &str) -> Vec<HealthWorkout> {
-    let mut stmt = conn
-        .prepare("SELECT id,activity_type,start_at,end_at,source,external_id,energy_kcal,distance_m,avg_heart_rate_bpm,max_heart_rate_bpm,rpe,note FROM health_workouts WHERE profile_id=?1 ORDER BY start_at, id")
-        .expect("prepare health_workouts");
-    let rows = stmt
-        .query_map(params![profile_id], row_health_workout)
-        .expect("query health_workouts");
-    rows.filter_map(|r| r.ok()).collect()
+    let Ok(mut stmt) = conn.prepare("SELECT id,activity_type,start_at,end_at,source,external_id,energy_kcal,distance_m,avg_heart_rate_bpm,max_heart_rate_bpm,rpe,note FROM health_workouts WHERE profile_id=?1 ORDER BY start_at, id") else { return Vec::new() };
+    let Ok(rows) = stmt.query_map(params![profile_id], row_health_workout) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
 pub(crate) fn load_health_characteristics(
@@ -101,10 +95,10 @@ pub(crate) fn load_health_characteristics(
 }
 
 pub(crate) fn health_row_id(prefix: &str, given: &str, dedup: &str) -> String {
-    if !given.trim().is_empty() {
-        given.trim().to_string()
-    } else {
+    if given.trim().is_empty() {
         format!("{}_{}", prefix, &sha256_hex(dedup.as_bytes())[..24])
+    } else {
+        given.trim().to_string()
     }
 }
 
@@ -154,7 +148,7 @@ pub(crate) fn insert_health_sleep(
     }
     conn.execute(
         "INSERT INTO health_sleep_sessions (profile_id,id,start_at,end_at,source,external_id,note,stages_json,dedup_key,is_nap) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        params![profile_id, id, s.start_at, s.end_at, s.source, s.external_id, s.note, serde_json::to_string(&s.stages).unwrap_or_else(|_| "[]".into()), dedup, if s.is_nap { 1 } else { 0 }],
+        params![profile_id, id, s.start_at, s.end_at, s.source, s.external_id, s.note, serde_json::to_string(&s.stages).unwrap_or_else(|_| "[]".into()), dedup, i32::from(s.is_nap)],
     )
     .map(|_| true)
     .map_err(|e| e.to_string())
@@ -191,8 +185,8 @@ pub(crate) fn batch_items<'a>(v: &'a Value, keys: &[&str]) -> Vec<&'a Value> {
             return arr.iter().collect();
         }
     }
-    if v.is_array() {
-        return v.as_array().unwrap().iter().collect();
+    if let Some(arr) = v.as_array() {
+        return arr.iter().collect();
     }
     if v.is_object() {
         return vec![v];
@@ -221,9 +215,13 @@ pub(crate) fn apply_sample_batch(conn: &Connection, profile_id: &str, v: &Value)
                 Ok(s) => match insert_health_sample(conn, profile_id, &s) {
                     Ok(true) => out.accepted += 1,
                     Ok(false) => out.skipped_duplicates += 1,
-                    Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+                    Err(e) => out
+                        .rejected
+                        .push(json!({"index": index, "error": e.clone()})),
                 },
-                Err(e) => out.rejected.push(json!({"index": index, "error": e})),
+                Err(e) => out
+                    .rejected
+                    .push(json!({"index": index, "error": e.to_string()})),
             },
             Err(e) => out
                 .rejected
@@ -294,15 +292,14 @@ pub(crate) fn load_typed<T: serde::de::DeserializeOwned>(
     table: &str,
     profile_id: &str,
 ) -> Vec<T> {
-    let sql = format!(
-        "SELECT data_json FROM {} WHERE profile_id=?1 ORDER BY sort_at, id",
-        table
-    );
-    let mut stmt = conn.prepare(&sql).expect("prepare typed table");
-    let rows = stmt
-        .query_map(params![profile_id], |row| row.get::<_, String>(0))
-        .expect("query typed table");
-    rows.filter_map(|r| r.ok())
+    let sql = format!("SELECT data_json FROM {table} WHERE profile_id=?1 ORDER BY sort_at, id");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let Ok(rows) = stmt.query_map(params![profile_id], |row| row.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok)
         .filter_map(|d| serde_json::from_str::<T>(&d).ok())
         .collect()
 }
@@ -335,10 +332,8 @@ pub(crate) fn insert_typed<T: serde::Serialize>(
     sort_at: &str,
     value: &T,
 ) -> Result<bool, String> {
-    let dup_sql = format!(
-        "SELECT COUNT(*) FROM {} WHERE profile_id=?1 AND (id=?2 OR dedup_key=?3)",
-        table
-    );
+    let dup_sql =
+        format!("SELECT COUNT(*) FROM {table} WHERE profile_id=?1 AND (id=?2 OR dedup_key=?3)");
     let dup: i64 = conn
         .query_row(&dup_sql, params![profile_id, id, dedup], |r| r.get(0))
         .unwrap_or(0);
@@ -346,8 +341,7 @@ pub(crate) fn insert_typed<T: serde::Serialize>(
         return Ok(false);
     }
     let ins_sql = format!(
-        "INSERT INTO {} (profile_id,id,dedup_key,sort_at,data_json) VALUES (?1,?2,?3,?4,?5)",
-        table
+        "INSERT INTO {table} (profile_id,id,dedup_key,sort_at,data_json) VALUES (?1,?2,?3,?4,?5)"
     );
     conn.execute(
         &ins_sql,
@@ -423,7 +417,7 @@ pub(crate) fn apply_assessment_batch(
         validate_assessment,
         |r| r.id.clone(),
         |r, id| r.id = id,
-        |r| r.dedup_key(),
+        fitness_core::MentalAssessment::dedup_key,
         |r| r.taken_at.clone(),
     )
 }
@@ -442,7 +436,7 @@ pub(crate) fn apply_medication_batch(
         validate_medication,
         |r| r.id.clone(),
         |r, id| r.id = id,
-        |r| r.dedup_key(),
+        fitness_core::Medication::dedup_key,
         |r| r.name.clone(),
     )
 }
@@ -457,7 +451,7 @@ pub(crate) fn apply_dose_batch(conn: &Connection, profile_id: &str, v: &Value) -
         validate_dose,
         |r| r.id.clone(),
         |r, id| r.id = id,
-        |r| r.dedup_key(),
+        fitness_core::MedicationDose::dedup_key,
         |r| r.taken_at.clone(),
     )
 }
@@ -472,7 +466,7 @@ pub(crate) fn apply_lab_batch(conn: &Connection, profile_id: &str, v: &Value) ->
         validate_lab,
         |r| r.id.clone(),
         |r, id| r.id = id,
-        |r| r.dedup_key(),
+        fitness_core::LabResult::dedup_key,
         |r| r.taken_at.clone(),
     )
 }
@@ -487,7 +481,7 @@ pub(crate) fn apply_sensor_batch(conn: &Connection, profile_id: &str, v: &Value)
         validate_sensor_record,
         |r| r.id.clone(),
         |r, id| r.id = id,
-        |r| r.dedup_key(),
+        fitness_core::SensorRecord::dedup_key,
         |r| r.start_at.clone(),
     )
 }
@@ -502,7 +496,7 @@ pub(crate) fn apply_goal_batch(conn: &Connection, profile_id: &str, v: &Value) -
         validate_goal,
         |r| r.id.clone(),
         |r, id| r.id = id,
-        |r| r.dedup_key(),
+        fitness_core::HealthGoal::dedup_key,
         |r| r.kind.clone(),
     )
 }
@@ -513,7 +507,7 @@ pub(crate) fn delete_typed(
     profile_id: &str,
     id: &str,
 ) -> Result<bool, ApiError> {
-    let sql = format!("DELETE FROM {} WHERE profile_id=?1 AND id=?2", table);
+    let sql = format!("DELETE FROM {table} WHERE profile_id=?1 AND id=?2");
     match conn.execute(&sql, params![profile_id, id]) {
         Ok(n) if n > 0 => Ok(true),
         Ok(_) => Ok(false),

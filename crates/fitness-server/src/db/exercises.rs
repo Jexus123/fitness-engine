@@ -17,7 +17,7 @@ pub(crate) fn insert_exercise_new(conn: &Connection, e: &Exercise, owner: &str) 
             e.body_part,
             e.category,
             serde_json::to_string(&e.instructions).unwrap_or_else(|_| "[]".into()),
-            if e.custom { 1 } else { 0 },
+            i32::from(e.custom),
             e.media_ref,
             serde_json::to_string(&e.media).unwrap_or_else(|_| "[]".into()),
             owner,
@@ -125,37 +125,34 @@ pub(crate) fn load_catalog(conn: &Connection) -> Vec<Exercise> {
 /// Shared seed/catalogue rows (owner "") plus, when signed in, the
 /// caller's own custom exercises. Other profiles' customs stay invisible.
 pub(crate) fn load_catalog_for(conn: &Connection, owner: Option<&str>) -> Vec<Exercise> {
-    let (sql, rows): (String, Vec<Exercise>) = match owner {
-        Some(uid) => {
-            let sql = format!("SELECT {} FROM exercises WHERE owner_profile_id='' OR owner_profile_id=?1 ORDER BY name", EX_COLS);
-            let mut stmt = conn.prepare(&sql).expect("prepare catalog");
-            let rows = stmt
-                .query_map(params![uid], row_exercise)
-                .expect("query catalog");
-            (sql, rows.filter_map(|r| r.ok()).collect())
-        }
-        None => {
-            let sql = format!(
-                "SELECT {} FROM exercises WHERE owner_profile_id='' ORDER BY name",
-                EX_COLS
-            );
-            let mut stmt = conn.prepare(&sql).expect("prepare catalog");
-            let rows = stmt.query_map([], row_exercise).expect("query catalog");
-            (sql, rows.filter_map(|r| r.ok()).collect())
-        }
+    let (sql, params_vec): (String, Vec<String>) = match owner {
+        Some(uid) => (
+            format!("SELECT {EX_COLS} FROM exercises WHERE owner_profile_id='' OR owner_profile_id=?1 ORDER BY name"),
+            vec![uid.to_string()],
+        ),
+        None => (
+            format!("SELECT {EX_COLS} FROM exercises WHERE owner_profile_id='' ORDER BY name"),
+            Vec::new(),
+        ),
     };
-    let _ = sql;
-    rows
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return Vec::new();
+    };
+    let param_refs: Vec<&dyn rusqlite::ToSql> = params_vec
+        .iter()
+        .map(|s| s as &dyn rusqlite::ToSql)
+        .collect();
+    let Ok(rows) = stmt.query_map(param_refs.as_slice(), row_exercise) else {
+        return Vec::new();
+    };
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
-pub(crate) fn media_base() -> String {
-    std::env::var("FITNESS_MEDIA_BASE_URL").unwrap_or_default()
-}
-
-pub(crate) fn with_media_base(mut ex: Exercise) -> Exercise {
-    let base = media_base();
+/// Apply the configured media base URL (from `Config`, item 5 — the
+/// server never reads process env ad hoc outside `Config`).
+pub(crate) fn with_media_base_url(mut ex: Exercise, base: &str) -> Exercise {
     if !base.is_empty() {
-        apply_media_base_to_exercise(&mut ex, &base);
+        apply_media_base_to_exercise(&mut ex, base);
     }
     ex
 }

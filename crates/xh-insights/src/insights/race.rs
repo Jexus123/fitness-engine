@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, round1};
 use serde::Serialize;
 use xh_health::health::{HealthKind, HealthSample, HealthWorkout};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -13,7 +13,7 @@ pub struct RacePrediction {
 pub struct RacePredictor {
     pub vo2_max: Option<f64>,
     pub predictions: Vec<RacePrediction>,
-    /// "daniels_gilbert_vo2_estimate" or "riegel_from_race".
+    /// "`daniels_gilbert_vo2_estimate`" or "`riegel_from_race`".
     pub basis: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_distance_m: Option<f64>,
@@ -23,19 +23,19 @@ pub struct RacePredictor {
 }
 
 /// Daniels-Gilbert oxygen cost of running at v metres/minute:
-/// cost(v) = -4.60 + 0.182258v + 0.000104v^2  (mL/kg/min).
+/// `cost(v) = -4.60 + 0.182258v + 0.000104v^2`  (mL/kg/min).
 pub fn daniels_gilbert_cost_ml_kg_min(v_m_min: f64) -> f64 {
-    -4.60 + 0.182258 * v_m_min + 0.000104 * v_m_min * v_m_min
+    -4.60 + 0.182_258 * v_m_min + 0.000_104 * v_m_min * v_m_min
 }
 
-/// Fraction of VO2max sustainable for a race lasting t minutes:
-/// pct(t) = 0.8 + 0.1894393 e^(-0.012778t) + 0.2989558 e^(-0.1932605t).
+/// Fraction of `VO2max` sustainable for a race lasting t minutes:
+/// `pct(t) = 0.8 + 0.1894393 e^(-0.012778t) + 0.2989558 e^(-0.1932605t)`.
 pub fn daniels_gilbert_pct(t_min: f64) -> f64 {
-    0.8 + 0.1894393 * (-0.012778 * t_min).exp() + 0.2989558 * (-0.1932605 * t_min).exp()
+    0.8 + 0.189_439_3 * (-0.012_778 * t_min).exp() + 0.298_955_8 * (-0.193_260_5 * t_min).exp()
 }
 
-/// Predicted race time (minutes) for `distance_m` at the given VO2max, by
-/// bisection on t so cost(D/t) / pct(t) = VO2max. Reference check at
+/// Predicted race time (minutes) for `distance_m` at the given `VO2max`, by
+/// bisection on t so cost(D/t) / pct(t) = `VO2max`. Reference check at
 /// VDOT/VO2 50: 5K ~19:57, 10K ~41:21, HM ~1:31:35, marathon ~3:10:49.
 pub fn daniels_gilbert_time_min(distance_m: f64, vo2_max: f64) -> Option<f64> {
     if distance_m <= 0.0 || vo2_max <= 0.0 {
@@ -52,14 +52,14 @@ pub fn daniels_gilbert_time_min(distance_m: f64, vo2_max: f64) -> Option<f64> {
         return None;
     }
     for _ in 0..100 {
-        let mid = (lo + hi) / 2.0;
+        let mid = f64::midpoint(lo, hi);
         if f(mid) > 0.0 {
             lo = mid;
         } else {
             hi = mid;
         }
     }
-    Some((lo + hi) / 2.0)
+    Some(f64::midpoint(lo, hi))
 }
 
 /// Riegel race-time equivalence: T2 = T1 * (D2/D1)^1.06.

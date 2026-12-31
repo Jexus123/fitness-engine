@@ -1,10 +1,20 @@
 use super::longevity::age_at;
-use super::*;
+use super::{
+    adherence, body_comp_trends, bp_protocol, correlations, coverage_score, cycle_analysis, daynum,
+    evaluate_goals, glucose_tir, hearing_dose, lab_trends, latest_data_day, longevity,
+    mobility_trends, personal_baselines, race_predictor, race_predictor_from_workouts, readiness,
+    resting_hr_baseline, rule_insights, sleep_consistency, sleep_scores, sleep_vitals,
+    training_load_with_context, Adherence, Baseline, BodyCompTrend, BpProtocol, Correlation,
+    Coverage, CycleAnalysis, GlucoseTir, GoalStatus, HealthGoal, HearingDose, Insight, LabResult,
+    LabTrend, LongevityReport, Medication, MedicationDose, MentalAssessment, MobilityTrend,
+    RacePredictor, Readiness, SleepConsistency, SleepScore, SleepVitals, TrainingLoad,
+};
 use serde::Serialize;
 use xh_health::health::{
     validate_sample, HealthCharacteristics, HealthSample, HealthWorkout, SleepSession,
 };
 use xh_model::model::day_number_to_date;
+use xh_model::HealthError;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InsightsReport {
     pub date: String,
@@ -49,9 +59,10 @@ pub fn build_insights(
         .and_then(daynum)
         .or_else(|| latest_data_day(samples, sleeps))
         .unwrap_or(0);
-    let date = as_of
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| day_number_to_date(as_of_day));
+    let date = as_of.map_or_else(
+        || day_number_to_date(as_of_day),
+        std::string::ToString::to_string,
+    );
     let scores = sleep_scores(sleeps);
     let latest_score = scores.iter().rfind(|s| !s.is_nap).cloned();
     let last30: Vec<SleepScore> = scores
@@ -98,6 +109,6 @@ pub fn build_insights(
 }
 
 /// Re-exported so callers can validate raw incoming samples for goals etc.
-pub fn validate_health_sample(s: HealthSample) -> Result<HealthSample, String> {
+pub fn validate_health_sample(s: HealthSample) -> Result<HealthSample, HealthError> {
     validate_sample(s)
 }

@@ -5,13 +5,26 @@
 //! The binary in `main.rs` is a thin wrapper around this library.
 
 #![forbid(unsafe_code)]
-// FND-04 gating decision (v0.11, documented in CHANGELOG): the engine
-// crates deny clippy::unwrap_used/expect_used in lib code (tests exempt
-// via clippy.toml). This server lib is explicitly allow-listed for
-// v0.11: the FND-07 split carried ~39 legacy unwrap/expect sites in
-// DB/session plumbing; removing them is tracked follow-up work, not
-// attempted inside the split slice.
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+// FND-04 (fix item 3): unwrap/expect are denied in server lib code too
+// (tests exempt via clippy.toml; only `main.rs` may expect()).
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+// Item 27 pedantic allow-list: #[must_use] candidates are an API-design
+// decision made per public fn (doc'd where added), not a per-getter
+// lint, and SI unit conversions cast deliberately — every cast site is
+// range-checked by its own validation and property tests.
+#![allow(
+    clippy::must_use_candidate,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_lossless,
+    clippy::cast_possible_wrap,
+    // Structural classes (item 27): error docs live on the error types,
+    // long fns are the route handlers and MCP tool dispatchers, and
+    // count -> f64 casts are over in-memory row counts far below 2^52.
+    clippy::missing_errors_doc,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)]
 
 pub mod app;
 pub mod common;

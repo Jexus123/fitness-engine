@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    bp_protocol, daily_map, daynum, glucose_tir, hearing_dose, inv_ramp, lab_trends, mean,
+    personal_baselines, ramp, round1, sleep_consistency, sleep_scores, window_values, LabResult,
+    MentalAssessment,
+};
 use serde::Serialize;
 use xh_health::health::{HealthCharacteristics, HealthKind, HealthSample, SleepSession};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -75,7 +79,7 @@ pub fn longevity(
             if let Some(m) = mean(&sv) {
                 parts.push((
                     ramp(m, 2000.0, 9000.0) * 100.0,
-                    format!("avg steps {:.0}/day (30d)", m),
+                    format!("avg steps {m:.0}/day (30d)"),
                 ));
             }
         }
@@ -84,7 +88,7 @@ pub fn longevity(
             if let Some(m) = mean(&ev) {
                 parts.push((
                     ramp(m, 5.0, 30.0) * 100.0,
-                    format!("avg exercise {:.0} min/day (30d)", m),
+                    format!("avg exercise {m:.0} min/day (30d)"),
                 ));
             }
         }
@@ -98,7 +102,7 @@ pub fn longevity(
                 if b.kind == "resting_heart_rate_bpm" {
                     parts.push((
                         (50.0 - pct * 3.0).clamp(0.0, 100.0),
-                        format!("resting HR {:.1}% vs own baseline", pct),
+                        format!("resting HR {pct:.1}% vs own baseline"),
                     ));
                 }
                 if b.kind == "hrv_sdnn_ms" || b.kind == "hrv_rmssd_ms" {
@@ -114,8 +118,8 @@ pub fn longevity(
             let s_score = inv_ramp(s, 115.0, 140.0) * 100.0;
             let d_score = inv_ramp(d, 75.0, 90.0) * 100.0;
             parts.push((
-                (s_score + d_score) / 2.0,
-                format!("30-day home BP average {:.0}/{:.0} mmHg", s, d),
+                f64::midpoint(s_score, d_score),
+                format!("30-day home BP average {s:.0}/{d:.0} mmHg"),
             ));
         }
         push_cat("Heart", parts);
@@ -150,7 +154,7 @@ pub fn longevity(
             if let Some(m) = mean(&sv) {
                 parts.push((
                     inv_ramp(m, 35.0, 75.0) * 100.0,
-                    format!("avg stress {:.0}/99 (30d)", m),
+                    format!("avg stress {m:.0}/99 (30d)"),
                 ));
             }
         }
@@ -159,8 +163,8 @@ pub fn longevity(
         if mv.len() >= 3 {
             if let Some(m) = mean(&mv) {
                 parts.push((
-                    (m.clamp(-1.0, 1.0) + 1.0) / 2.0 * 100.0,
-                    format!("avg state-of-mind valence {:.2} (30d)", m),
+                    f64::midpoint(m.clamp(-1.0, 1.0), 1.0) * 100.0,
+                    format!("avg state-of-mind valence {m:.2} (30d)"),
                 ));
             }
         }
@@ -217,10 +221,7 @@ pub fn longevity(
         for t in lab_trends(labs) {
             if t.name.contains("a1c") {
                 if let Some(v) = t.latest {
-                    parts.push((
-                        inv_ramp(v, 5.7, 7.0) * 100.0,
-                        format!("latest A1c {:.1}", v),
-                    ));
+                    parts.push((inv_ramp(v, 5.7, 7.0) * 100.0, format!("latest A1c {v:.1}")));
                 }
             } else if t.flag.is_none() {
                 if let Some(v) = t.latest {
@@ -283,8 +284,7 @@ pub fn longevity(
                 if adj != 0.0 {
                     gap_total += adj;
                     gap_contributors.push(format!(
-                        "sleep debt {:.0} min over last 7 logged nights ({:+.1} y)",
-                        debt, adj
+                        "sleep debt {debt:.0} min over last 7 logged nights ({adj:+.1} y)"
                     ));
                 }
             }
@@ -301,7 +301,7 @@ pub fn longevity(
                 };
                 if adj != 0.0 {
                     gap_total += adj;
-                    gap_contributors.push(format!("avg steps {:.0}/day ({:+.1} y)", m, adj));
+                    gap_contributors.push(format!("avg steps {m:.0}/day ({adj:+.1} y)"));
                 }
             }
         }
@@ -323,10 +323,8 @@ pub fn longevity(
                 };
                 if adj != 0.0 {
                     gap_total += adj;
-                    gap_contributors.push(format!(
-                        "exercise {:.0} min/week avg ({:+.1} y)",
-                        weekly, adj
-                    ));
+                    gap_contributors
+                        .push(format!("exercise {weekly:.0} min/week avg ({adj:+.1} y)"));
                 }
             }
         }
@@ -334,29 +332,26 @@ pub fn longevity(
             if let Some(pct) = b.deviation_pct {
                 if b.kind == "resting_heart_rate_bpm" && pct >= 5.0 {
                     gap_total += 0.5;
-                    gap_contributors.push(format!(
-                        "resting HR {:.1}% above own baseline (+0.5 y)",
-                        pct
-                    ));
+                    gap_contributors
+                        .push(format!("resting HR {pct:.1}% above own baseline (+0.5 y)"));
                 }
                 if (b.kind == "hrv_sdnn_ms" || b.kind == "hrv_rmssd_ms") && pct <= -15.0 {
                     gap_total += 0.5;
-                    gap_contributors.push(format!("HRV {:.1}% below own baseline (+0.5 y)", pct));
+                    gap_contributors.push(format!("HRV {pct:.1}% below own baseline (+0.5 y)"));
                 }
             }
         }
         if let Some(tir_pct) = glucose_tir(samples).in_range_percent {
             if tir_pct < 70.0 {
                 gap_total += 0.5;
-                gap_contributors.push(format!("glucose time-in-range {:.0}% (+0.5 y)", tir_pct));
+                gap_contributors.push(format!("glucose time-in-range {tir_pct:.0}% (+0.5 y)"));
             }
         }
     }
     let age_years = characteristics
         .and_then(|c| c.date_of_birth.as_deref())
         .and_then(|dob| age_at(dob, as_of_day));
-    let (gap, est) = if age_years.map(|a| a >= 18.0).unwrap_or(false) && gap_contributors.len() >= 3
-    {
+    let (gap, est) = if age_years.is_some_and(|a| a >= 18.0) && gap_contributors.len() >= 3 {
         let g = round1(gap_total.clamp(-4.0, 5.0));
         (Some(g), age_years.map(|a| round1(a + g)))
     } else {

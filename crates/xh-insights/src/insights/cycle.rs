@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, median, round1};
 use serde::Serialize;
 use xh_health::health::{timestamp_date, HealthKind, HealthSample};
 use xh_model::model::day_number_to_date;
@@ -93,7 +93,7 @@ pub fn cycle_analysis(samples: &[HealthSample]) -> CycleAnalysis {
     if lengths.len() >= 3 {
         if let (Some(m), Some(l)) = (med, last_len) {
             if (l - m).abs() >= 5.0 {
-                notices.push(format!("last cycle {:.0} days differs from your median {:.0} days by 5+ days — deviation notice from your own logs", l, m));
+                notices.push(format!("last cycle {l:.0} days differs from your median {m:.0} days by 5+ days — deviation notice from your own logs"));
             }
         }
         let mx = lengths.iter().copied().fold(f64::MIN, f64::max);
@@ -104,7 +104,7 @@ pub fn cycle_analysis(samples: &[HealthSample]) -> CycleAnalysis {
     }
     for l in &lengths {
         if *l < 21.0 || *l > 35.0 {
-            notices.push(format!("a logged cycle of {:.0} days sits outside the typical 21-35 day range — mention it to a clinician if it persists", l));
+            notices.push(format!("a logged cycle of {l:.0} days sits outside the typical 21-35 day range — mention it to a clinician if it persists"));
             break;
         }
     }

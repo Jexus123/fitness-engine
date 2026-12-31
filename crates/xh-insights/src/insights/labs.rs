@@ -1,4 +1,4 @@
-use super::*;
+use super::{dedup_ext, round1, valid_ts};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -26,8 +26,8 @@ impl LabResult {
     pub fn dedup_key(&self) -> String {
         dedup_ext(
             &self.source,
-            &self.external_id,
-            format!(
+            self.external_id.as_deref(),
+            &format!(
                 "lab|{}|{}|{}|{}",
                 self.name.trim().to_lowercase(),
                 self.taken_at,
@@ -117,7 +117,7 @@ pub fn lab_trends(labs: &[LabResult]) -> Vec<LabTrend> {
                 (Some(a), Some(b)) => Some(round1((a.value - b.value) * 1000.0) / 1000.0),
                 _ => None,
             },
-            flag: latest.and_then(|l| l.flag()),
+            flag: latest.and_then(LabResult::flag),
         });
     }
     out

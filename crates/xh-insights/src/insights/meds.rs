@@ -1,4 +1,4 @@
-use super::*;
+use super::{daynum, dedup_ext, round1, valid_ts};
 use serde::{Deserialize, Serialize};
 use xh_health::health::timestamp_date;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -28,8 +28,8 @@ impl Medication {
     pub fn dedup_key(&self) -> String {
         dedup_ext(
             &self.source,
-            &self.external_id,
-            format!(
+            self.external_id.as_deref(),
+            &format!(
                 "medication|{}|{}|{}",
                 self.name.trim().to_lowercase(),
                 self.dose_text.trim().to_lowercase(),
@@ -57,7 +57,7 @@ pub fn validate_medication(mut m: Medication) -> Result<Medication, String> {
     m.name = m.name.trim().to_string();
     for t in &m.schedule {
         if !valid_clock(t) {
-            return Err(format!("schedule entry {:?} must be HH:MM", t));
+            return Err(format!("schedule entry {t:?} must be HH:MM"));
         }
     }
     if m.schedule.len() > 12 {
@@ -89,8 +89,8 @@ impl MedicationDose {
     pub fn dedup_key(&self) -> String {
         dedup_ext(
             &self.source,
-            &self.external_id,
-            format!(
+            self.external_id.as_deref(),
+            &format!(
                 "dose|{}|{}|{}|{}",
                 self.medication_id,
                 self.medication_name.to_lowercase(),
@@ -142,8 +142,7 @@ pub fn adherence(
             .filter(|d| {
                 timestamp_date(&d.taken_at)
                     .and_then(|x| daynum(&x))
-                    .map(|n| n > as_of_day - days && n <= as_of_day)
-                    .unwrap_or(false)
+                    .is_some_and(|n| n > as_of_day - days && n <= as_of_day)
             })
             .count();
         let percent = if expected > 0 {

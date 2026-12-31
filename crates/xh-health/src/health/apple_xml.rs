@@ -1,9 +1,14 @@
 use super::time::valid_timestamp;
-use super::*;
+use super::{
+    canonical_activity_type, kind_from_external, parse_timestamp, timestamp_date, validate_sample,
+    validate_sleep_session, validate_workout, HealthKind, HealthSample, HealthWorkout,
+    SleepSession, SleepStage, SleepStageKind,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use xh_model::model::date_to_day_number;
-use xh_strength::rings::DayActivity;
+use xh_model::model::DayActivity;
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
 pub struct AppleHealthImport {
     pub samples: Vec<HealthSample>,
@@ -26,9 +31,9 @@ pub fn apple_date_to_iso(s: &str) -> String {
     if rest == "Z" || rest == "z" {
         out.push('Z');
     } else if (rest.starts_with('+') || rest.starts_with('-')) && rest.len() >= 5 {
-        let digits: String = rest[1..].chars().filter(|c| c.is_ascii_digit()).collect();
+        let digits: String = rest[1..].chars().filter(char::is_ascii_digit).collect();
         if digits.len() >= 4 {
-            out.push_str(&format!("{}{}:{}", &rest[..1], &digits[..2], &digits[2..4]));
+            let _ = write!(out, "{}{}:{}", &rest[..1], &digits[..2], &digits[2..4]);
         } else {
             out.push_str(rest);
         }
@@ -191,13 +196,13 @@ pub(crate) struct WorkoutBuilder {
 }
 
 pub(crate) fn attr<'a>(attrs: &'a BTreeMap<String, String>, key: &str) -> &'a str {
-    attrs.get(key).map(|s| s.as_str()).unwrap_or("")
+    attrs.get(key).map_or("", std::string::String::as_str)
 }
 
 /// Parse an Apple Health `export.xml` document (already loaded as text).
 /// Handles Record quantity/category rows, blood-pressure Correlations,
-/// sleep-analysis stages (grouped into sessions), MindfulSession rows,
-/// Workout elements with WorkoutStatistics, and ActivitySummary rows.
+/// sleep-analysis stages (grouped into sessions), `MindfulSession` rows,
+/// Workout elements with `WorkoutStatistics`, and `ActivitySummary` rows.
 /// Types with no canonical mapping are counted in `skipped_types`, never
 /// silently invented. Real exports can be hundreds of MB: callers should
 /// feed this bounded chunks/files — the HTTP endpoint accepts the text the
@@ -307,7 +312,7 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                         (parse_timestamp(&start_at), parse_timestamp(&end_at))
                     {
                         if b > a {
-                            let ext = format!("apple:mindful:{}:{}:{}", start_at, end_at, source);
+                            let ext = format!("apple:mindful:{start_at}:{end_at}:{source}");
                             let sample = HealthSample {
                                 id: String::new(),
                                 kind: HealthKind::MindfulMinutes,
@@ -351,8 +356,7 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                     unit: unit.clone(),
                     source: source.clone(),
                     external_id: Some(format!(
-                        "apple:{}:{}:{}:{}:{}:{}",
-                        typ, start_at, end_at, source, raw_value, unit
+                        "apple:{typ}:{start_at}:{end_at}:{source}:{raw_value}:{unit}"
                     )),
                     note: String::new(),
                 };
@@ -488,7 +492,7 @@ pub fn parse_apple_health_xml(xml: &str) -> AppleHealthImport {
                 ]
                 .contains(&name) =>
             {
-                *out.skipped_types.entry(format!("<{}>", name)).or_insert(0) += 1;
+                *out.skipped_types.entry(format!("<{name}>")).or_insert(0) += 1;
             }
             _ => {}
         }

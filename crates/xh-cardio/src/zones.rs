@@ -1,8 +1,8 @@
-//! Heart-rate zones (v0.10 item 10). HRmax defaults to Tanaka
+//! Heart-rate zones (v0.10 item 10). `HRmax` defaults to Tanaka
 //! (208 - 0.7*age, Tanaka et al. 2001), with the HUNT/Nes option
 //! (211 - 0.64*age, Nes et al. 2013); 220-age is never used. Zones are
-//! five bands on heart-rate reserve (Karvonen: HRrest + % x
-//! (HRmax - HRrest)). A user override of HRmax always wins.
+//! five bands on heart-rate reserve (Karvonen: `HRrest` + % x
+//! (`HRmax` - `HRrest`)). A user override of `HRmax` always wins.
 
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +29,7 @@ impl HrMaxFormula {
     }
 }
 
-/// Estimated HRmax for an age under a formula (never 220-age).
+/// Estimated `HRmax` for an age under a formula (never 220-age).
 pub fn hr_max_estimate(age_years: f64, formula: HrMaxFormula) -> f64 {
     let v = match formula {
         HrMaxFormula::Tanaka => 208.0 - 0.7 * age_years,
@@ -67,7 +67,7 @@ const ZONE_BANDS: [(u8, &str, f64, f64); 5] = [
 ];
 
 /// Build the five Karvonen zones. `hr_max_override` (user-set) wins over
-/// the age formula; without an age or override, HRmax is None via Err.
+/// the age formula; without an age or override, `HRmax` is None via Err.
 pub fn heart_rate_zones(
     age_years: Option<f64>,
     resting_hr: Option<f64>,
@@ -173,7 +173,7 @@ mod tests {
 
 #[cfg(test)]
 mod prop_tests {
-    //! FND-05 property test: zone_for_hr is monotonic in heart rate
+    //! FND-05 property test: `zone_for_hr` is monotonic in heart rate
     //! (1,000 cases).
     use super::*;
     use proptest::prelude::*;

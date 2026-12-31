@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, mean, median, round1, stddev, window_values};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use xh_health::health::{timestamp_date, HealthKind, HealthSample, HealthWorkout};
@@ -16,13 +16,13 @@ pub struct TrainingLoad {
     pub note: String,
 }
 
-/// Per-workout load. With resting HR + HRmax available this is Banister
-/// TRIMP: duration_min * HRr * 0.64 * e^(1.92*HRr) (male) or
-/// 0.86 * e^(1.67*HRr) (female), HRr = (HRavg - HRrest) / (HRmax - HRrest)
+/// Per-workout load. With resting HR + `HRmax` available this is Banister
+/// TRIMP: `duration_min` * `HRr` * 0.64 * e^(1.92*`HRr`) (male) or
+/// 0.86 * e^(1.67*`HRr`) (female), `HRr` = (`HRavg` - `HRrest`) / (`HRmax` - `HRrest`)
 /// clamped to 0..=1. Without heart rate, session-RPE (Foster: RPE 0-10 x
 /// minutes) is the fallback. Without either, the legacy duration x
 /// intensity-factor estimate is kept only so context-free callers still
-/// produce a load; the note on TrainingLoad says which basis was used.
+/// produce a load; the note on `TrainingLoad` says which basis was used.
 pub(crate) fn workout_load_minutes(
     w: &HealthWorkout,
     resting_hr: Option<f64>,
@@ -64,7 +64,7 @@ pub(crate) fn workout_load_minutes(
 /// Banister TRIMP load with an acute:chronic workload ratio built from
 /// exponentially weighted moving averages (Williams et al. 2017):
 /// acute EWMA lambda = 2/(7+1) = 0.25, chronic EWMA lambda = 2/(28+1).
-/// ACWR = EWMA_acute / EWMA_chronic. ACWR is a guide only — its predictive
+/// ACWR = `EWMA_acute` / `EWMA_chronic`. ACWR is a guide only — its predictive
 /// value is contested (Impellizzeri et al. 2020) and it is never presented
 /// here as an injury prediction. `acute_load` / `chronic_weekly_load` are
 /// the EWMAs expressed as weekly-equivalent load (daily EWMA x 7).
@@ -150,7 +150,7 @@ pub fn training_load_with_context(
     };
     TrainingLoad { acute_load, last_7d_load: round1(last7_sum), chronic_weekly_load: chronic_weekly,
         ratio, monotony, strain, recovery_hint_hours, status, workouts_considered: considered,
-        note: format!("load basis: {}; acute:chronic from EWMA (lambda 0.25 / 0.069) over calendar days; ACWR is a guide only (evidence contested) \u{2014} not an injury prediction. Monotony/strain follow Foster (population SD). An estimate from logged workouts only.", basis) }
+        note: format!("load basis: {basis}; acute:chronic from EWMA (lambda 0.25 / 0.069) over calendar days; ACWR is a guide only (evidence contested) \u{2014} not an injury prediction. Monotony/strain follow Foster (population SD). An estimate from logged workouts only.") }
 }
 
 pub fn training_load(workouts: &[HealthWorkout], as_of_day: i64) -> TrainingLoad {
@@ -158,7 +158,7 @@ pub fn training_load(workouts: &[HealthWorkout], as_of_day: i64) -> TrainingLoad
 }
 
 /// Resting-HR baseline for TRIMP/zones context: median of daily resting HR
-/// over the 28 days before `as_of_day` (excluding as_of itself).
+/// over the 28 days before `as_of_day` (excluding `as_of` itself).
 pub fn resting_hr_baseline(samples: &[HealthSample], as_of_day: i64) -> Option<f64> {
     let map = daily_map(samples, HealthKind::RestingHeartRate);
     let vals = window_values(&map, as_of_day, -28, -1);

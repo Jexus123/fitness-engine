@@ -19,7 +19,7 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -30,8 +30,10 @@ pub const MAX_RATE_KEYS: usize = 100_000;
 /// Auth attempts allowed per IP per 15 minutes.
 pub const AUTH_IP_LIMIT: usize = 5;
 pub const AUTH_IP_WINDOW_SECS: u64 = 15 * 60;
-/// Auth attempts allowed per email per hour (persisted).
+/// Auth attempts allowed per (email, IP-prefix) per hour (persisted).
 pub const AUTH_EMAIL_LIMIT: usize = 10;
+/// Global per-email ceiling per hour across all source IPs (item 15).
+pub const AUTH_EMAIL_GLOBAL_LIMIT: usize = 50;
 pub const AUTH_EMAIL_WINDOW_SECS: u64 = 3600;
 /// Global auth attempts allowed per second.
 pub const AUTH_GLOBAL_PER_SEC: usize = 50;
@@ -69,11 +71,15 @@ fn prune_deque(dq: &mut VecDeque<u64>, now: u64, window_secs: u64) {
 
 fn enforce_bound(map: &mut HashMap<String, VecDeque<u64>>) {
     if map.len() > MAX_RATE_KEYS {
-        // Evict arbitrary keys until back under the bound; expired-key
-        // pruning runs periodically and on access.
+        // Item 14: evict least-recently-active keys first (smallest
+        // last-activity stamp), not arbitrary HashMap order.
         let excess = map.len() - MAX_RATE_KEYS;
-        let evict: Vec<String> = map.keys().take(excess).cloned().collect();
-        for key in evict {
+        let mut by_age: Vec<(u64, String)> = map
+            .iter()
+            .map(|(k, dq)| (dq.back().copied().unwrap_or(0), k.clone()))
+            .collect();
+        by_age.sort();
+        for (_, key) in by_age.into_iter().take(excess) {
             map.remove(&key);
         }
     }
@@ -89,7 +95,7 @@ impl RateLimiter {
 
     /// Number of in-memory IP buckets (tests/diagnostics).
     pub fn ip_bucket_count(&self) -> usize {
-        self.state.lock().map(|s| s.ip.len()).unwrap_or(0)
+        self.state.lock().map_or(0, |s| s.ip.len())
     }
 
     /// Drop every bucket whose timestamps have all expired.
@@ -117,10 +123,9 @@ impl RateLimiter {
         let dq = state.general.entry(key.to_string()).or_default();
         prune_deque(dq, now, 60);
         if dq.len() >= limit {
-            let retry_after = dq
-                .front()
-                .map(|oldest| oldest.saturating_add(60).saturating_sub(now).max(1))
-                .unwrap_or(1);
+            let retry_after = dq.front().map_or(1, |oldest| {
+                oldest.saturating_add(60).saturating_sub(now).max(1)
+            });
             return Err(ApiError::with_retry_after(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many requests; retry shortly",
@@ -158,15 +163,12 @@ impl RateLimiter {
             let dq = state.ip.entry(ip.to_string()).or_default();
             prune_deque(dq, now, AUTH_IP_WINDOW_SECS);
             if dq.len() >= AUTH_IP_LIMIT {
-                let retry_after = dq
-                    .front()
-                    .map(|oldest| {
-                        oldest
-                            .saturating_add(AUTH_IP_WINDOW_SECS)
-                            .saturating_sub(now)
-                            .max(1)
-                    })
-                    .unwrap_or(1);
+                let retry_after = dq.front().map_or(1, |oldest| {
+                    oldest
+                        .saturating_add(AUTH_IP_WINDOW_SECS)
+                        .saturating_sub(now)
+                        .max(1)
+                });
                 return Err(ApiError::with_retry_after(
                     StatusCode::TOO_MANY_REQUESTS,
                     "too many authentication attempts; retry shortly",
@@ -177,44 +179,58 @@ impl RateLimiter {
             state.global.push_back(now);
             enforce_bound(&mut state.ip);
         }
-        // Per email: 10 per hour, persisted so restarts keep lockouts.
+        // Per email (item 15): 10/hour per (email, IP/24-or-/64 prefix)
+        // so a third party cannot lock out a victim from another
+        // network, plus a 50/hour global per-email ceiling. Both rows
+        // persist in SQLite so restarts keep lockouts.
+        let prefix = crate::middleware::auth::ip_prefix(ip);
         let conn = db.get();
-        let stored: String = conn
-            .query_row(
-                "SELECT attempts_json FROM auth_lockouts WHERE email=?1",
-                params![email_norm],
-                |row| row.get(0),
-            )
-            .unwrap_or_else(|_| "[]".to_string());
-        let mut stamps: Vec<u64> = serde_json::from_str::<Vec<Value>>(&stored)
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|v| v.as_u64())
-            .filter(|t| now.saturating_sub(*t) < AUTH_EMAIL_WINDOW_SECS)
-            .collect();
-        if stamps.len() >= AUTH_EMAIL_LIMIT {
-            let retry_after = stamps
-                .first()
-                .map(|oldest| {
-                    oldest
-                        .saturating_add(AUTH_EMAIL_WINDOW_SECS)
-                        .saturating_sub(now)
-                        .max(1)
-                })
-                .unwrap_or(1);
-            return Err(ApiError::with_retry_after(
+        let load_stamps = |prefix: &str| -> Vec<u64> {
+            let stored: String = conn
+                .query_row(
+                    "SELECT attempts_json FROM auth_lockouts WHERE email=?1 AND ip_prefix=?2",
+                    params![email_norm, prefix],
+                    |row| row.get(0),
+                )
+                .unwrap_or_else(|_| "[]".to_string());
+            serde_json::from_str::<Vec<Value>>(&stored)
+                .unwrap_or_default()
+                .iter()
+                .filter_map(serde_json::Value::as_u64)
+                .filter(|ts| now.saturating_sub(*ts) < AUTH_EMAIL_WINDOW_SECS)
+                .collect()
+        };
+        let mut pair_stamps = load_stamps(&prefix);
+        let mut global_stamps = load_stamps("");
+        let deny = |stamps: &[u64]| {
+            let retry_after = stamps.first().map_or(1, |oldest| {
+                oldest
+                    .saturating_add(AUTH_EMAIL_WINDOW_SECS)
+                    .saturating_sub(now)
+                    .max(1)
+            });
+            ApiError::with_retry_after(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too many authentication attempts for this account; retry later",
                 retry_after,
-            ));
+            )
+        };
+        if pair_stamps.len() >= AUTH_EMAIL_LIMIT {
+            return Err(deny(&pair_stamps));
         }
-        stamps.push(now);
-        let encoded = serde_json::to_string(&stamps).unwrap_or_else(|_| "[]".to_string());
-        let _ = conn.execute(
-            "INSERT INTO auth_lockouts (email, attempts_json, updated_at) VALUES (?1,?2,?3)
-             ON CONFLICT(email) DO UPDATE SET attempts_json=excluded.attempts_json, updated_at=excluded.updated_at",
-            params![email_norm, encoded, now as i64],
-        );
+        if global_stamps.len() >= AUTH_EMAIL_GLOBAL_LIMIT {
+            return Err(deny(&global_stamps));
+        }
+        pair_stamps.push(now);
+        global_stamps.push(now);
+        for (pfx, stamps) in [(&prefix, &pair_stamps), (&String::new(), &global_stamps)] {
+            let encoded = serde_json::to_string(stamps).unwrap_or_else(|_| "[]".to_string());
+            let _ = conn.execute(
+                "INSERT INTO auth_lockouts (email, ip_prefix, attempts_json, updated_at) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(email, ip_prefix) DO UPDATE SET attempts_json=excluded.attempts_json, updated_at=excluded.updated_at",
+                params![email_norm, pfx, encoded, now as i64],
+            );
+        }
         Ok(())
     }
 }
@@ -222,6 +238,35 @@ impl RateLimiter {
 /// Free-function form used by the auth handlers.
 pub fn check_auth_rate(db: &AppState, ip: &str, email: &str) -> Result<(), ApiError> {
     db.rate.check_auth(db, ip, email)
+}
+
+/// Item 15: a successful login/register clears the email's lockout
+/// stamps (per-IP pair and global row), so successes never count
+/// toward lockout.
+pub fn clear_auth_email(db: &AppState, ip: &str, email: &str) {
+    let email_norm = fitness_core::normalize_email(email).unwrap_or_default();
+    let prefix = crate::middleware::auth::ip_prefix(ip);
+    let conn = db.get();
+    let _ = conn.execute(
+        "DELETE FROM auth_lockouts WHERE email=?1 AND (ip_prefix=?2 OR ip_prefix='')",
+        params![email_norm, prefix],
+    );
+}
+
+/// Item 15: minute prune — drop lockout rows whose stamps have all
+/// expired (older than the 1-hour window) and cap the table size.
+pub fn prune_auth_lockouts(db: &AppState, now: u64) {
+    let conn = db.get();
+    let cutoff = (now.saturating_sub(AUTH_EMAIL_WINDOW_SECS)) as i64;
+    let _ = conn.execute(
+        "DELETE FROM auth_lockouts WHERE updated_at < ?1",
+        params![cutoff],
+    );
+    let _ = conn.execute(
+        "DELETE FROM auth_lockouts WHERE rowid NOT IN
+         (SELECT rowid FROM auth_lockouts ORDER BY updated_at DESC LIMIT 10000)",
+        [],
+    );
 }
 
 /// General `/api` limiter middleware (SEC-02): 120 req/min per session
@@ -232,10 +277,11 @@ pub async fn general_rate_middleware(
     next: Next,
 ) -> Response {
     let path = req.uri().path().to_string();
-    if !path.starts_with("/api") {
+    // Item 16: the general limiter covers /mcp as well as /api.
+    if !path.starts_with("/api") && path != "/mcp" {
         return next.run(req).await;
     }
-    let key = request_rate_key(&req);
+    let key = request_rate_key(&db, &req);
     let limit = if path.contains("/import") {
         IMPORT_LIMIT_PER_MIN
     } else {
@@ -247,13 +293,28 @@ pub async fn general_rate_middleware(
     }
 }
 
-fn request_rate_key(req: &Request) -> String {
+fn request_rate_key(db: &AppState, req: &Request) -> String {
+    // Item 13: a presented bearer/cookie token only earns the
+    // per-session bucket when its hash actually exists in
+    // auth_sessions; random made-up tokens fall back to the peer-IP
+    // bucket (IPv6 by /64), so token rotation cannot bypass limits.
     if let Some(token) = crate::middleware::auth::token_from_headers(req.headers()) {
         let hashed = fitness_core::hash_session_token(&token);
-        return format!("session:{}", &hashed[..16.min(hashed.len())]);
+        let conn = db.get();
+        let exists: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM auth_sessions WHERE token_hash=?1",
+                params![hashed],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap_or_default();
+        if exists.is_some() {
+            return format!("session:{}", &hashed[..16.min(hashed.len())]);
+        }
     }
     if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>() {
-        return format!("ip:{}", addr.ip());
+        return crate::middleware::auth::peer_rate_key(addr.ip());
     }
     "anonymous".to_string()
 }
@@ -267,22 +328,37 @@ mod tests {
         let limiter = RateLimiter::new();
         let now = 1_000_000u64;
         for i in 0..10_000 {
-            let key = format!("203.0.113.{}", i % 250);
-            let _ = limiter.check_general_key(&format!("{}:{}", key, i), usize::MAX / 2, now);
+            // Realistic session-shaped keys: "session:" + 16 hex chars.
+            let key = format!("session:{i:016x}");
+            let _ = limiter.check_general_key(&key, usize::MAX / 2, now);
+            let _ = limiter.check_general_key(
+                &format!("ip:203.0.113.{}", i % 250),
+                usize::MAX / 2,
+                now,
+            );
         }
-        let count = limiter.state.lock().map(|s| s.general.len()).unwrap_or(0);
-        assert_eq!(count, 10_000);
-        // Rough memory model: key bytes + one timestamp + map overhead
-        // stays far under 5 MB at 10,000 distinct keys.
-        let approx_bytes: usize = (count as u64 * (32 + 8 + 64)) as usize;
-        assert!(approx_bytes < 5 * 1024 * 1024);
-        // Bound enforcement at the cap.
+        let state = limiter.state.lock().map_or(0, |s| s.general.len());
+        assert_eq!(state, 10_250);
+        // Real heap estimate from the actual allocations: key bytes
+        // (incl. capacity slack) + bucket contents + map overhead.
+        let estimated: usize = limiter.state.lock().map_or(usize::MAX, |s| {
+            s.general
+                .iter()
+                .map(|(k, dq)| k.len() + k.capacity() + dq.len() * 8 + 64)
+                .sum()
+        });
+        assert!(
+            estimated < 5 * 1024 * 1024,
+            "10k keys estimated heap {estimated} bytes must stay under 5 MB"
+        );
+        // Bound enforcement at the cap, oldest-first.
         let mut map: HashMap<String, VecDeque<u64>> = HashMap::new();
         for i in 0..(MAX_RATE_KEYS + 5) {
-            map.insert(format!("k{}", i), VecDeque::from([now]));
+            map.insert(format!("k{i}"), VecDeque::from([now + i as u64]));
         }
         enforce_bound(&mut map);
         assert!(map.len() <= MAX_RATE_KEYS);
+        assert!(!map.contains_key("k0"), "oldest key must be evicted first");
     }
 
     #[test]
@@ -291,11 +367,7 @@ mod tests {
         let _ = limiter.check_general_key("session:x", 10, 100);
         limiter.prune_expired(100 + 3600);
         assert_eq!(limiter.ip_bucket_count(), 0);
-        let remaining = limiter
-            .state
-            .lock()
-            .map(|s| s.general.len())
-            .unwrap_or(usize::MAX);
+        let remaining = limiter.state.lock().map_or(usize::MAX, |s| s.general.len());
         assert_eq!(remaining, 0);
     }
 }

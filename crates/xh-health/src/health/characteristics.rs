@@ -4,7 +4,7 @@ use xh_model::model::date_to_day_number;
 pub struct HealthCharacteristics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_of_birth: Option<String>,
-    /// "female" | "male" | "other" | "not_set"
+    /// "female" | "male" | "other" | "`not_set`"
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub biological_sex: Option<String>,
     /// A+/A-/B+/B-/AB+/AB-/O+/O-/not_set
@@ -12,7 +12,7 @@ pub struct HealthCharacteristics {
     pub blood_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheelchair_use: Option<bool>,
-    /// "active_energy" | "move_time" (Apple activity-move mode)
+    /// "`active_energy`" | "`move_time`" (Apple activity-move mode)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_move_mode: Option<String>,
     #[serde(default)]

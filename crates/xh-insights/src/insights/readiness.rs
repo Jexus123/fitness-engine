@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    daily_map, daynum, hrv_daily_like_for_like, median, ramp, round1, sleep_scores, training_load,
+    window_values, SleepScore,
+};
 use serde::Serialize;
 use xh_health::health::{HealthKind, HealthSample, HealthWorkout, SleepSession};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -31,7 +34,7 @@ pub fn readiness(
     let scores = sleep_scores(sleeps);
     let mut sleep_entry: Option<&SleepScore> = None;
     for sc in scores.iter().filter(|s| !s.is_nap) {
-        let end_ok = daynum(&sc.date).map(|n| n <= as_of_day).unwrap_or(false);
+        let end_ok = daynum(&sc.date).is_some_and(|n| n <= as_of_day);
         if end_ok {
             sleep_entry = Some(sc);
         }
@@ -55,7 +58,7 @@ pub fn readiness(
     let (hrv_kind, hrv) = hrv_daily_like_for_like(samples);
     if let Some((ld, lv)) = hrv
         .iter()
-        .rfind(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
+        .rfind(|(d, _)| daynum(d).is_some_and(|n| n <= as_of_day))
     {
         if let Some(ln) = daynum(ld) {
             let vals = window_values(&hrv, ln, -28, -1);
@@ -70,8 +73,7 @@ pub fn readiness(
                             score: Some(round1(s)),
                             weight: 0.25,
                             detail: format!(
-                                "latest {:.1} ms {} vs 28-day median {:.1} ms ({:.1}%)",
-                                lv, hrv_kind, bm, dev
+                                "latest {lv:.1} ms {hrv_kind} vs 28-day median {bm:.1} ms ({dev:.1}%)"
                             ),
                         });
                     }
@@ -83,7 +85,7 @@ pub fn readiness(
     let rhr = daily_map(samples, HealthKind::RestingHeartRate);
     if let Some((ld, lv)) = rhr
         .iter()
-        .rfind(|(d, _)| daynum(d).map(|n| n <= as_of_day).unwrap_or(false))
+        .rfind(|(d, _)| daynum(d).is_some_and(|n| n <= as_of_day))
     {
         if let Some(ln) = daynum(ld) {
             let vals = window_values(&rhr, ln, -28, -1);
@@ -98,8 +100,7 @@ pub fn readiness(
                             score: Some(round1(s)),
                             weight: 0.20,
                             detail: format!(
-                                "latest {:.0} bpm vs 28-day median {:.0} bpm ({:.1}%)",
-                                lv, bm, dev
+                                "latest {lv:.0} bpm vs 28-day median {bm:.0} bpm ({dev:.1}%)"
                             ),
                         });
                     }

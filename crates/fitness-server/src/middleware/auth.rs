@@ -1,4 +1,4 @@
-use crate::common::*;
+use crate::common::{err, now_unix, random_bytes, ApiError};
 use crate::config::Config;
 use crate::db::users::load_user_by_id;
 use axum::extract::Request;
@@ -144,14 +144,10 @@ pub(crate) fn auth_json_response(
 ) -> Response {
     let secure = if secure_flag { "; Secure" } else { "" };
     let cookie = if max_age_secs == 0 {
-        format!(
-            "fitness_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{}",
-            secure
-        )
+        format!("fitness_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}")
     } else {
         format!(
-            "fitness_session={}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{}",
-            token, max_age_secs, secure
+            "fitness_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age_secs}{secure}"
         )
     };
     let mut headers = HeaderMap::new();
@@ -165,7 +161,6 @@ pub(crate) fn authz_err(e: &AuthError) -> ApiError {
     let code = match e {
         AuthError::EmailTaken => StatusCode::CONFLICT,
         AuthError::ProfileMismatch => StatusCode::FORBIDDEN,
-        AuthError::InvalidEmail | AuthError::WeakPassword(_) => StatusCode::BAD_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     };
     err(code, &e.to_string())
@@ -187,6 +182,9 @@ where
 {
     type Rejection = std::convert::Infallible;
 
+    // axum's trait signature requires `async fn` even though this
+    // extractor only reads request extensions.
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _state: &S,
@@ -220,12 +218,13 @@ pub(crate) fn client_ip(headers: &HeaderMap, peer_ip: Option<String>, trust_prox
 /// Whether auth cookies should carry `Secure` (SEC-03): configured on,
 /// or the request arrived over https (possibly via a proxy header).
 pub(crate) fn cookie_secure_for(headers: &HeaderMap, config: &Config) -> bool {
+    // Item 18: x-forwarded-proto is honoured only behind a trusted proxy.
     config.cookie_secure
-        || headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .map(|v| v.trim().eq_ignore_ascii_case("https"))
-            .unwrap_or(false)
+        || (config.trust_proxy
+            && headers
+                .get("x-forwarded-proto")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("https")))
 }
 
 /// Short device label stored with a session (SEC-03), from User-Agent.
@@ -237,14 +236,26 @@ pub(crate) fn device_label(headers: &HeaderMap) -> String {
     ua.chars().take(128).collect()
 }
 
-/// Network prefix stored with a session (SEC-03): IPv4 /24, else the
-/// address truncated; full IPs are never stored in the session list.
+/// Network prefix stored with a session (SEC-03, item 17): IPv4 /24;
+/// IPv6 by its first four groups (/64) — never a raw char truncation.
 pub(crate) fn ip_prefix(ip: &str) -> String {
     if let Ok(v4) = ip.parse::<std::net::Ipv4Addr>() {
         let o = v4.octets();
         return format!("{}.{}.{}.0/24", o[0], o[1], o[2]);
     }
+    if let Ok(v6) = ip.parse::<std::net::Ipv6Addr>() {
+        let s = v6.segments();
+        return format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3]);
+    }
     ip.chars().take(24).collect()
+}
+
+/// Peer key for rate limiting (item 13): full IPv4, IPv6 by /64.
+pub(crate) fn peer_rate_key(ip: std::net::IpAddr) -> String {
+    match ip {
+        std::net::IpAddr::V4(v4) => format!("ip:{v4}"),
+        std::net::IpAddr::V6(v6) => format!("ip:{}", ip_prefix(&v6.to_string())),
+    }
 }
 
 /// CSRF protection (SEC-04): unsafe-method requests that authenticate
@@ -253,7 +264,11 @@ pub(crate) fn ip_prefix(ip: &str) -> String {
 /// match the `Host` header. Bearer-token clients (the PWA, MCP, curl)
 /// are exempt because custom headers cannot be set cross-origin
 /// without a CORS preflight this API never grants.
-pub(crate) async fn csrf_protect(req: Request, next: Next) -> Response {
+pub(crate) async fn csrf_protect(
+    axum::extract::State(db): axum::extract::State<crate::db::AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     let method = req.method().clone();
     if method == axum::http::Method::GET
         || method == axum::http::Method::HEAD
@@ -272,15 +287,15 @@ pub(crate) async fn csrf_protect(req: Request, next: Next) -> Response {
     let has_cookie = headers
         .get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
-        .map(|c| {
+        .is_some_and(|c| {
             c.split(';')
                 .any(|p| p.trim().starts_with("fitness_session="))
-        })
-        .unwrap_or(false);
+        });
     if !has_cookie {
         return next.run(req).await;
     }
-    // Cross-origin Origin is rejected outright.
+    // Cross-origin Origin is rejected outright (item 19): the
+    // allow-list is the request Host plus the configured public URL.
     if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         let origin_host = origin
             .split("://")
@@ -293,15 +308,26 @@ pub(crate) async fn csrf_protect(req: Request, next: Next) -> Response {
             .get(header::HOST)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        if !origin_host.is_empty() && !host.is_empty() && origin_host != host {
+        let public_host = db
+            .config
+            .public_url
+            .split("://")
+            .nth(1)
+            .unwrap_or(db.config.public_url.as_str())
+            .split('/')
+            .next()
+            .unwrap_or("");
+        let allowed = !origin_host.is_empty()
+            && ((!host.is_empty() && origin_host == host)
+                || (!public_host.is_empty() && origin_host == public_host));
+        if !origin_host.is_empty() && !allowed {
             return err(StatusCode::FORBIDDEN, "cross-origin request rejected").into_response();
         }
     }
     let xrw = headers
         .get("x-requested-with")
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.trim().eq_ignore_ascii_case("fitness"))
-        .unwrap_or(false);
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("fitness"));
     if !xrw {
         return err(StatusCode::FORBIDDEN, "missing X-Requested-With header").into_response();
     }

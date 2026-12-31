@@ -1,20 +1,52 @@
-use super::*;
+use super::{
+    chrono_today, create_exercise, delete_health_assessment, delete_health_dose,
+    delete_health_goal, delete_health_lab, delete_health_medication, delete_health_sample,
+    delete_health_sensor_record, delete_health_sleep, delete_health_workout, delete_session,
+    export_handler, generate_plan_handler, get_exercise, get_health_characteristics,
+    get_ring_goals_handler, get_routine, get_session, guided_complete, guided_routine,
+    guided_start, health_import_json_handler, health_insights_handler, health_stats_handler,
+    health_summary_handler, health_types_handler, health_zones_handler, import_full_handler, json,
+    landmarks_handler, list_body_weight, list_exercises, list_health_assessments,
+    list_health_doses, list_health_goals, list_health_labs, list_health_medications,
+    list_health_samples, list_health_sensor_records, list_health_sleep, list_health_workouts,
+    list_routines, list_sessions, medications_adherence, one_rm_tool_handler, patch_session,
+    plates_handler, post_health_assessments, post_health_doses, post_health_goals,
+    post_health_labs, post_health_medications, post_health_samples, post_health_sensor_records,
+    post_health_sleep, post_health_workouts, progress_handler, progression_handler,
+    put_health_characteristics, put_ring_goals_handler, resolve_schedule, rings_handler,
+    routine_session_handler, save_activity, save_body_weight, save_session, update_session,
+    warmup_handler, xen_capabilities_handler, xen_health_sample_collect_handler,
+    xen_sensor_collect_handler, ActivityPayload, AdherenceQuery, ApiError, AppState,
+    BodyWeightEntry, BodyWeightQuery, DateQuery, Exercise, ExerciseQuery, GuidedCompletePayload,
+    GuidedRoutinePayload, HeaderMap, HealthCharacteristics, HealthDateQuery, HealthSamplesQuery,
+    InsightsQuery, Json, LimitQuery, OneRmPayload, PatchSessionPayload, Path, PlanPayload,
+    PlatesPayload, ProgressionPayload, Query, RoutineSessionPayload, SchedulePayload, Session,
+    State, Value, WarmupPayload, WeeklyRingGoals, XenSampleCollectPayload, XenSensorCollectPayload,
+    ZonesQuery,
+};
 
 fn tool(name: &str, description: &str, schema: Value, read_only: bool, destructive: bool) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": schema,
-        "annotations": {
-            "readOnlyHint": read_only,
-            "destructiveHint": destructive,
-            "idempotentHint": !destructive,
-        },
-    })
+    let mut annotations = serde_json::Map::new();
+    annotations.insert("readOnlyHint".to_string(), Value::Bool(read_only));
+    annotations.insert("destructiveHint".to_string(), Value::Bool(destructive));
+    annotations.insert("idempotentHint".to_string(), Value::Bool(!destructive));
+    let mut m = serde_json::Map::new();
+    m.insert("name".to_string(), Value::String(name.to_string()));
+    m.insert(
+        "description".to_string(),
+        Value::String(description.to_string()),
+    );
+    m.insert("inputSchema".to_string(), schema);
+    m.insert("annotations".to_string(), Value::Object(annotations));
+    Value::Object(m)
 }
 
 fn obj(props: Value) -> Value {
-    json!({"type": "object", "properties": props, "additionalProperties": true})
+    let mut m = serde_json::Map::new();
+    m.insert("type".to_string(), Value::String("object".to_string()));
+    m.insert("properties".to_string(), props);
+    m.insert("additionalProperties".to_string(), Value::Bool(true));
+    Value::Object(m)
 }
 
 fn any_obj() -> Value {
@@ -150,7 +182,7 @@ fn jres(r: Result<Json<Value>, ApiError>) -> Result<Value, String> {
                 .get("error")
                 .and_then(|e| e.as_str())
                 .unwrap_or("request failed");
-            Err(format!("{}: {}", code, msg))
+            Err(format!("{code}: {msg}"))
         }
     }
 }
@@ -159,13 +191,13 @@ fn typed<T>(v: &Value) -> Result<T, String>
 where
     T: serde::de::DeserializeOwned,
 {
-    serde_json::from_value(v.clone()).map_err(|e| format!("invalid arguments: {}", e))
+    serde_json::from_value(v.clone()).map_err(|e| format!("invalid arguments: {e}"))
 }
 
 fn opt_str(args: &Value, key: &str) -> Option<String> {
     args.get(key)
         .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
 }
 
 fn str_arg(args: &Value, key: &str, def: &str) -> String {
@@ -256,7 +288,7 @@ pub(crate) async fn mcp_call(
                 .and_then(|v| v.as_array())
                 .map(|a| {
                     a.iter()
-                        .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                        .filter_map(|x| x.as_str().map(std::string::ToString::to_string))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -346,8 +378,10 @@ pub(crate) async fn mcp_call(
                 st!(),
                 hd!(),
                 Query(BodyWeightQuery {
-                    target_kg: args.get("target_kg").and_then(|v| v.as_f64()),
-                    weekly_rate_kg: args.get("weekly_rate_kg").and_then(|v| v.as_f64()),
+                    target_kg: args.get("target_kg").and_then(serde_json::Value::as_f64),
+                    weekly_rate_kg: args
+                        .get("weekly_rate_kg")
+                        .and_then(serde_json::Value::as_f64),
                 }),
             )
             .await,
@@ -381,8 +415,8 @@ pub(crate) async fn mcp_call(
                 st!(),
                 hd!(),
                 Query(ZonesQuery {
-                    age: args.get("age").and_then(|v| v.as_f64()),
-                    hr_max: args.get("hr_max").and_then(|v| v.as_f64()),
+                    age: args.get("age").and_then(serde_json::Value::as_f64),
+                    hr_max: args.get("hr_max").and_then(serde_json::Value::as_f64),
                     formula: opt_str(args, "formula"),
                     workout_id: opt_str(args, "workout_id"),
                     date: opt_str(args, "date"),
@@ -403,11 +437,11 @@ pub(crate) async fn mcp_call(
                     to: opt_str(args, "to"),
                     limit: args
                         .get("limit")
-                        .and_then(|v| v.as_u64())
+                        .and_then(serde_json::Value::as_u64)
                         .map(|u| u as usize),
                     offset: args
                         .get("offset")
-                        .and_then(|v| v.as_u64())
+                        .and_then(serde_json::Value::as_u64)
                         .map(|u| u as usize),
                 }),
             )
@@ -515,7 +549,7 @@ pub(crate) async fn mcp_call(
                 st!(),
                 hd!(),
                 Query(AdherenceQuery {
-                    days: args.get("days").and_then(|v| v.as_i64()),
+                    days: args.get("days").and_then(serde_json::Value::as_i64),
                 }),
             )
             .await,
@@ -582,7 +616,7 @@ pub(crate) async fn mcp_call(
                 .unwrap_or_else(|| args.clone());
             jres(health_import_json_handler(st!(), hd!(), Json(v)).await)
         }
-        other => Err(format!("unknown tool {:?} (see tools/list)", other)),
+        other => Err(format!("unknown tool {other:?} (see tools/list)")),
     }
 }
 

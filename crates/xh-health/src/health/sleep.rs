@@ -1,4 +1,4 @@
-use super::*;
+use super::{parse_timestamp, valid_timestamp};
 use crate::auth::sha256_hex;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,9 +173,8 @@ pub fn validate_sleep_session(mut s: SleepSession) -> Result<SleepSession, Strin
     if !valid_timestamp(&s.start_at) || !valid_timestamp(&s.end_at) {
         return Err("sleep session start_at/end_at must be ISO 8601 date-times".to_string());
     }
-    let (a, b) = match (parse_timestamp(&s.start_at), parse_timestamp(&s.end_at)) {
-        (Some(a), Some(b)) => (a, b),
-        _ => return Err("sleep session start_at/end_at must be ISO 8601 date-times".to_string()),
+    let (Some(a), Some(b)) = (parse_timestamp(&s.start_at), parse_timestamp(&s.end_at)) else {
+        return Err("sleep session start_at/end_at must be ISO 8601 date-times".to_string());
     };
     if b <= a {
         return Err("sleep end_at must be after start_at".to_string());

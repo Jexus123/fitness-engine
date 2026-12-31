@@ -1,4 +1,4 @@
-use super::*;
+use super::{mean, round1};
 use serde::Serialize;
 use xh_health::health::{parse_timestamp, HealthKind, HealthSample, SleepSession};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -54,12 +54,7 @@ pub fn sleep_vitals(samples: &[HealthSample], session: &SleepSession) -> SleepVi
     let dips = samples
         .iter()
         .filter(|s| s.kind == HealthKind::OxygenSaturation)
-        .filter(|s| {
-            parse_timestamp(&s.start_at)
-                .map(|t| t >= a && t < b)
-                .unwrap_or(false)
-                && s.value < 90.0
-        })
+        .filter(|s| parse_timestamp(&s.start_at).is_some_and(|t| t >= a && t < b) && s.value < 90.0)
         .count();
     let (rr_avg, _, _) = overlap_stats(samples, HealthKind::RespiratoryRate, a, b);
     let (sdnn, _, _) = overlap_stats(samples, HealthKind::HrvSdnn, a, b);

@@ -1,4 +1,4 @@
-use super::*;
+use super::{dedup_ext, valid_ts};
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MentalAssessment {
@@ -31,7 +31,46 @@ pub(crate) fn is_false(b: &bool) -> bool {
 }
 
 /// Crisis resources shown whenever a PHQ-9 item 9 is above 0 (Nigeria).
-pub const PHQ9_SAFETY_MESSAGE: &str = "This PHQ-9 includes thoughts of harming yourself. Please reach out now: Nigeria emergency 112, or SURPIN (Suicide Research and Prevention Initiative) 0800-800-2000. If you can, tell a trusted person near you right away.";
+///
+/// Item 33 (MHL-01): the brief named this number "MANI 0800 800 2000"
+/// and the code previously said SURPIN. Verified against the
+/// organisation's own site: 0800 800 2000 is operated by She Writes
+/// Woman (Safe Place Nigeria), so that is the one wording used
+/// everywhere (core, server, MCP).
+pub const PHQ9_SAFETY_MESSAGE: &str = "If you are thinking about hurting yourself, please reach out now. Nigeria: She Writes Woman (Safe Place Nigeria) 0800 800 2000 (free), emergency 112. Elsewhere: your local emergency number. If you can, tell a trusted person near you right away.";
+
+/// Crisis lines by locale (MHL-01): (country code, line). The NG row
+/// is the verified [`PHQ9_SAFETY_MESSAGE`] wording; the US row is the
+/// 988 Suicide & Crisis Lifeline.
+pub const CRISIS_LINES: &[(&str, &str)] = &[
+    (
+        "NG",
+        "Nigeria: She Writes Woman (Safe Place Nigeria) 0800 800 2000 (free), emergency 112",
+    ),
+    ("GH", "Ghana: emergency 112 — ask for an ambulance/police now"),
+    ("KE", "Kenya: emergency 112 / 999 — ask for help now"),
+    (
+        "ZA",
+        "South Africa: emergency 112 (mobile) / 10177, SADAG Suicide Crisis Line 0800 567 567 (free)",
+    ),
+    (
+        "UK",
+        "United Kingdom: emergency 999, Samaritans 116 123 (free, 24 hours)",
+    ),
+    (
+        "US",
+        "United States: emergency 911, call or text 988 (Suicide & Crisis Lifeline)",
+    ),
+];
+
+/// Crisis line for a locale code (case-insensitive: "ng", "NG", ...).
+pub fn crisis_line_for_locale(locale: &str) -> Option<&'static str> {
+    let want = locale.trim().to_ascii_uppercase();
+    CRISIS_LINES
+        .iter()
+        .find(|(code, _)| *code == want)
+        .map(|(_, line)| *line)
+}
 
 impl MentalAssessment {
     /// True = PHQ-9 with item 9 (index 8) answered above 0.
@@ -41,14 +80,14 @@ impl MentalAssessment {
     pub fn dedup_key(&self) -> String {
         dedup_ext(
             &self.source,
-            &self.external_id,
-            format!(
+            self.external_id.as_deref(),
+            &format!(
                 "assessment|{}|{}|{}",
                 self.kind,
                 self.taken_at,
                 self.answers
                     .iter()
-                    .map(|a| a.to_string())
+                    .map(std::string::ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(",")
             ),

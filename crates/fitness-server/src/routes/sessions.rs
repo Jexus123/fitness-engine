@@ -1,7 +1,7 @@
-use crate::common::*;
-use crate::db::sessions::*;
+use crate::common::{err, random_bytes, ApiError};
+use crate::db::sessions::{load_session_by_id, load_sessions, session_owner, upsert_session};
 use crate::db::AppState;
-use crate::middleware::auth::*;
+use crate::middleware::auth::auth_user;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -9,6 +9,7 @@ use fitness_core::{detect_prs, routine_session, GuidedSession, Session};
 use rusqlite::params;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::fmt::Write as _;
 
 #[derive(Deserialize)]
 pub(crate) struct LimitQuery {
@@ -39,11 +40,11 @@ pub(crate) async fn save_session(
     if session.id.trim().is_empty() {
         // Session ids are generated server-side when the caller sends none.
         loop {
-            let suffix: String = random_bytes(6)
-                .iter()
-                .map(|b| format!("{:02x}", b))
-                .collect();
-            let candidate = format!("session-{}", suffix);
+            let mut suffix = String::with_capacity(12);
+            for b in random_bytes(6) {
+                let _ = write!(suffix, "{b:02x}");
+            }
+            let candidate = format!("session-{suffix}");
             if session_owner(&conn, &candidate).is_none() {
                 session.id = candidate;
                 break;
@@ -92,7 +93,7 @@ pub(crate) async fn update_session(
     Path(id): Path<String>,
     Json(mut session): Json<Session>,
 ) -> Result<Json<Value>, ApiError> {
-    session.id = id.clone();
+    session.id.clone_from(&id);
     let conn = db.get();
     let user = auth_user(&conn, &headers)?;
     if load_session_by_id(&conn, &user.id, &id).is_none() {
@@ -136,10 +137,10 @@ pub(crate) async fn patch_session(
         }
     }
     if let Some(title) = &patch.title {
-        session.title = title.clone();
+        session.title.clone_from(title);
     }
     if let Some(notes) = &patch.notes {
-        session.notes = notes.clone();
+        session.notes.clone_from(notes);
     }
     upsert_session(&conn, &user.id, &session)
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;

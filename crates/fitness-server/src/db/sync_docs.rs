@@ -22,7 +22,7 @@ pub(crate) fn save_sync_doc(conn: &Connection, doc: &SyncDoc) -> rusqlite::Resul
             doc.profile_id,
             doc.id,
             doc.revision as i64,
-            if doc.deleted { 1 } else { 0 },
+            i32::from(doc.deleted),
             doc.updated_at,
             serde_json::to_string(doc).unwrap_or_default()
         ],

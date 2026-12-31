@@ -1,0 +1,120 @@
+Public API: fitness-core v0.10.0 (11399fc) -> v0.11.0 working tree (fix slice on af6e2c6)
+Generated with cargo-public-api 0.53.0 (`cargo public-api -p fitness-core
+--omit blanket-impls --omit auto-trait-impls --omit auto-derived-impls`).
+
+Representation note: v0.10 lists fitness-core expanded (2267 lines). In v0.11
+fitness-core is a facade over the xh-* crates (FND-02) and cargo-public-api
+lists its glob re-exports unexpanded (279 lines), so a path-level diff is
+not meaningful. The zero-removed check is therefore at item level: leaf
+item names from the v0.10 expanded list vs the union of the six xh-* crate
+lists (xh-model/xh-strength/xh-health/xh-insights/xh-cardio/xh-sync) plus the
+facade list (covers renamed re-export aliases such as health_add_days).
+
+v0.10 public items (leaf names): 318
+v0.11 public items (leaf names, union): 415
+Removed items: 0 []
+Added items: 97
+  + ARGON2_TEST_PARAMS
+  + Argon2Params
+  + Bpm
+  + CRISIS_LINES
+  + Celsius
+  + DEFAULT_PBKDF2_ITERATIONS
+  + Date
+  + HealthError
+  + Kcal
+  + Kg
+  + LEGACY_PROFILE_ID
+  + Meters
+  + MetersPerSecond
+  + Millis
+  + MmolL
+  + ONE_RM_TOO_MANY_REPS_NOTE
+  + PASSWORD_MIN_LEN
+  + PHQ9_SAFETY_MESSAGE
+  + SENSOR_PROVENANCES
+  + SENSOR_RECORD_KINDS
+  + SESSION_ABSOLUTE_TTL_SECS
+  + SESSION_IDLE_TTL_SECS
+  + SESSION_TTL_SECS
+  + Seconds
+  + Timestamp
+  + Watts
+  + XEN_PROVIDERS
+  + account
+  + apple_xml
+  + argon2
+  + argon2_params_in_hash
+  + baselines
+  + body_comp
+  + bp
+  + celsius_to_fahrenheit
+  + characteristics
+  + civil_from_days
+  + coverage
+  + credential
+  + crisis_line_for_locale
+  + cycle
+  + days_from_civil
+  + days_in_month
+  + dummy_argon2_hash
+  + error
+  + fahrenheit_to_celsius
+  + flags
+  + from
+  + from_unix_ms
+  + get
+  + glucose
+  + goals
+  + hash_password_argon2
+  + hearing
+  + ids
+  + is_valid
+  + kg_to_lb
+  + kinds
+  + kinds_info
+  + kinds_info2
+  + labs
+  + lb_to_kg
+  + load
+  + local_date
+  + meds
+  + mental
+  + meters_to_miles
+  + mg_dl_to_mmol_l
+  + miles_to_meters
+  + mmol_l_to_mg_dl
+  + mobility
+  + new_ulid
+  + parse_rfc3339
+  + password_hash_needs_upgrade
+  + pbkdf2
+  + race
+  + report
+  + rules
+  + sample
+  + sensor
+  + sleep
+  + sleep_score
+  + summary
+  + time
+  + to_day_number
+  + trends
+  + units
+  + unix_ms
+  + verify_password_any
+  + verify_password_argon2
+  + workout
+  + xh_cardio
+  + xh_health
+  + xh_insights
+  + xh_model
+  + xh_strength
+  + xh_sync
+
+Signature changes mandated by the v0.11 fix list (same item names,
+changed signatures; not removals):
+  - validate_sample and the import parsers: Result<_, String> ->
+    Result<_, HealthError> (fix item 3 / FND-04).
+  - password_hash_needs_upgrade now takes the configured Argon2Params
+    (fix item 9 / SEC-01); it is itself new in v0.11.

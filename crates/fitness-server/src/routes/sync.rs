@@ -1,7 +1,7 @@
-use crate::common::*;
-use crate::db::sync_docs::*;
+use crate::common::{err, ApiError};
+use crate::db::sync_docs::{load_sync_doc, save_sync_doc};
 use crate::db::AppState;
-use crate::middleware::auth::*;
+use crate::middleware::auth::{auth_user, authorize_doc_profile};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -98,9 +98,9 @@ pub(crate) async fn sync_put_doc(
 ) -> Result<Json<Value>, ApiError> {
     let conn = db.get();
     let user = auth_user(&conn, &headers)?;
-    doc.id = id.clone();
+    doc.id.clone_from(&id);
     if doc.profile_id.is_empty() {
-        doc.profile_id = user.id.clone();
+        doc.profile_id.clone_from(&user.id);
     }
     authorize_doc_profile(&user.id, &doc.profile_id)?;
     let stored = match load_sync_doc(&conn, &user.id, &id) {
@@ -147,7 +147,7 @@ pub(crate) async fn sync_list_docs(
         .query_map(params![user.id], |row| row.get::<_, String>(0))
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     let docs: Vec<SyncDoc> = rows
-        .filter_map(|r| r.ok())
+        .filter_map(std::result::Result::ok)
         .filter_map(|s| serde_json::from_str(&s).ok())
         .collect();
     Ok(Json(json!({"count": docs.len(), "docs": docs})))

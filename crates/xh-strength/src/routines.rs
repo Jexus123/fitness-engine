@@ -220,8 +220,7 @@ mod tests {
         for expected in ["push-pull-legs", "upper-lower", "full-body", "five-by-five"] {
             assert!(
                 routines.iter().any(|r| r.id == expected),
-                "missing {}",
-                expected
+                "missing {expected}"
             );
         }
         let cat = seed_catalog();
@@ -236,7 +235,7 @@ mod tests {
                         r.id,
                         e.exercise_id
                     );
-                    assert!(!e.sets.is_empty());
+                    assert_ne!(e.sets, [] as [xh_model::model::WorkoutSet; 0]);
                 }
             }
         }

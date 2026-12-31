@@ -113,8 +113,8 @@ fn sleep_score_high_for_long_consistent_night_and_naps_excluded() {
         let d = day_number_to_date(daynum("2026-12-20").unwrap() + i);
         let next = day_number_to_date(daynum("2026-12-20").unwrap() + i + 1);
         sessions.push(night(
-            &format!("{}T23:00:00Z", d),
-            &format!("{}T07:00:00Z", next),
+            &format!("{d}T23:00:00Z"),
+            &format!("{next}T07:00:00Z"),
             420.0,
             100.0,
             80.0,
@@ -143,7 +143,7 @@ fn baselines_flag_personal_deviation() {
         let d = day_number_to_date(daynum("2026-12-01").unwrap() + i);
         samples.push(smp(
             HealthKind::HrvRmssd,
-            &format!("{}T08:00:00Z", d),
+            &format!("{d}T08:00:00Z"),
             50.0,
             "ms",
         ));
@@ -160,8 +160,7 @@ fn baselines_flag_personal_deviation() {
     assert!(
         hrv.flag
             .as_ref()
-            .map(|f| f.contains("below your 28-day baseline"))
-            .unwrap_or(false),
+            .is_some_and(|f| f.contains("below your 28-day baseline")),
         "{:?}",
         hrv.flag
     );
@@ -188,13 +187,13 @@ fn readiness_needs_two_contributors_and_names_drag() {
         let d = day_number_to_date(daynum("2026-12-10").unwrap() + i);
         samples.push(smp(
             HealthKind::HrvRmssd,
-            &format!("{}T08:00:00Z", d),
+            &format!("{d}T08:00:00Z"),
             50.0,
             "ms",
         ));
         samples.push(smp(
             HealthKind::RestingHeartRate,
-            &format!("{}T08:00:00Z", d),
+            &format!("{d}T08:00:00Z"),
             60.0,
             "count/min",
         ));
@@ -209,7 +208,10 @@ fn readiness_needs_two_contributors_and_names_drag() {
     );
     let r2 = readiness(&samples, &[s], &[], "2026-12-30");
     assert!(r2.score.is_some(), "{:?}", r2.contributors);
-    assert!(!r2.contributors.is_empty());
+    assert_ne!(
+        r2.contributors,
+        [] as [crate::insights::readiness::ReadinessContributor; 0]
+    );
 }
 
 #[test]
@@ -218,16 +220,16 @@ fn training_load_ratio_spike_status() {
     for i in 0..4 {
         let d = day_number_to_date(daynum("2026-11-30").unwrap() + i * 7);
         ws.push(workout(
-            &format!("{}T08:00:00Z", d),
-            &format!("{}T09:00:00Z", d),
+            &format!("{d}T08:00:00Z"),
+            &format!("{d}T09:00:00Z"),
             130.0,
         ));
     }
     for i in 0..5 {
         let d = day_number_to_date(daynum("2026-12-24").unwrap() + i);
         ws.push(workout(
-            &format!("{}T08:00:00Z", d),
-            &format!("{}T09:30:00Z", d),
+            &format!("{d}T08:00:00Z"),
+            &format!("{d}T09:30:00Z"),
             160.0,
         ));
     }
@@ -243,10 +245,10 @@ fn bp_protocol_discards_day_one() {
     for i in 0..7 {
         let d = day_number_to_date(daynum("2026-12-20").unwrap() + i);
         let sys = if i == 0 { 180.0 } else { 120.0 };
-        samples.push(bp(&format!("{}T08:00:00Z", d), sys, 80.0));
-        samples.push(bp(&format!("{}T08:01:00Z", d), sys, 80.0));
-        samples.push(bp(&format!("{}T19:00:00Z", d), sys, 80.0));
-        samples.push(bp(&format!("{}T19:01:00Z", d), sys, 80.0));
+        samples.push(bp(&format!("{d}T08:00:00Z"), sys, 80.0));
+        samples.push(bp(&format!("{d}T08:01:00Z"), sys, 80.0));
+        samples.push(bp(&format!("{d}T19:00:00Z"), sys, 80.0));
+        samples.push(bp(&format!("{d}T19:01:00Z"), sys, 80.0));
     }
     let p = bp_protocol(&samples);
     assert!(p.complete_protocol);
@@ -300,7 +302,7 @@ fn mobility_and_sleep_vitals_and_coverage() {
         let speed = if i < 60 { 1.4 } else { 1.2 };
         samples.push(smp(
             HealthKind::WalkingSpeed,
-            &format!("{}T10:00:00Z", d),
+            &format!("{d}T10:00:00Z"),
             speed,
             "m/s",
         ));
@@ -310,12 +312,12 @@ fn mobility_and_sleep_vitals_and_coverage() {
         .iter()
         .find(|t| t.kind == "walking_speed_m_s")
         .unwrap();
-    assert!(ws.alert.is_some(), "{:?}", ws);
+    assert!(ws.alert.is_some(), "{ws:?}");
     // sleep vitals overlap
     for h in 0..8 {
         samples.push(smp(
             HealthKind::HeartRate,
-            &format!("2026-12-30T{:02}:00:00Z", h),
+            &format!("2026-12-30T{h:02}:00:00Z"),
             60.0 + h as f64,
             "count/min",
         ));
@@ -349,8 +351,8 @@ fn correlations_guard_and_value() {
         let d1 = day_number_to_date(daynum("2026-12-01").unwrap() + i + 1);
         let asleep = 300.0 + i as f64 * 15.0;
         sleeps.push(night(
-            &format!("{}T23:00:00Z", d0),
-            &format!("{}T07:00:00Z", d1),
+            &format!("{d0}T23:00:00Z"),
+            &format!("{d1}T07:00:00Z"),
             asleep,
             60.0,
             60.0,
@@ -358,7 +360,7 @@ fn correlations_guard_and_value() {
         ));
         samples.push(smp(
             HealthKind::RestingHeartRate,
-            &format!("{}T08:00:00Z", d1),
+            &format!("{d1}T08:00:00Z"),
             75.0 - i as f64 * 1.5,
             "count/min",
         ));
@@ -368,7 +370,7 @@ fn correlations_guard_and_value() {
         .iter()
         .find(|c| c.pair == "sleep_duration_vs_next_day_resting_hr")
         .unwrap();
-    assert!(c.n >= 8 && c.r.is_some() && c.r.unwrap() < -0.5, "{:?}", c);
+    assert!(c.n >= 8 && c.r.is_some() && c.r.unwrap() < -0.5, "{c:?}");
     let empty = correlations(&[], &[]);
     assert!(empty.iter().all(|c| c.r.is_none()));
 }
@@ -394,19 +396,19 @@ fn longevity_categories_and_age_gap_guards() {
         let d = day_number_to_date(daynum("2026-12-01").unwrap() + i);
         samples.push(smp(
             HealthKind::Steps,
-            &format!("{}T10:00:00Z", d),
+            &format!("{d}T10:00:00Z"),
             4000.0,
             "count",
         ));
         samples.push(smp(
             HealthKind::ExerciseTime,
-            &format!("{}T11:00:00Z", d),
+            &format!("{d}T11:00:00Z"),
             10.0,
             "min",
         ));
         samples.push(smp(
             HealthKind::BloodGlucose,
-            &format!("{}T12:00:00Z", d),
+            &format!("{d}T12:00:00Z"),
             6.0,
             "mmol/L",
         ));
@@ -416,8 +418,8 @@ fn longevity_categories_and_age_gap_guards() {
         let d0 = day_number_to_date(daynum("2026-12-20").unwrap() + i);
         let d1 = day_number_to_date(daynum("2026-12-20").unwrap() + i + 1);
         sleeps.push(night(
-            &format!("{}T23:00:00Z", d0),
-            &format!("{}T07:00:00Z", d1),
+            &format!("{d0}T23:00:00Z"),
+            &format!("{d1}T07:00:00Z"),
             330.0,
             60.0,
             60.0,
@@ -455,13 +457,13 @@ fn race_hearing_bodycomp() {
         let d = day_number_to_date(daynum("2026-12-20").unwrap() + i);
         samples.push(smp(
             HealthKind::HeadphoneAudioExposure,
-            &format!("{}T12:00:00Z", d),
+            &format!("{d}T12:00:00Z"),
             88.0,
             "dB",
         ));
         samples.push(smp(
             HealthKind::BodyMass,
-            &format!("{}T08:00:00Z", d),
+            &format!("{d}T08:00:00Z"),
             80.0 - i as f64 * 0.1,
             "kg",
         ));

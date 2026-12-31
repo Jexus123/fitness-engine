@@ -1,21 +1,19 @@
 use rusqlite::Connection;
 
 pub(crate) fn table_column_names(conn: &Connection, table: &str) -> Vec<String> {
-    let mut stmt = match conn.prepare(&format!("PRAGMA table_info({})", table)) {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
+    let Ok(mut stmt) = conn.prepare(&format!("PRAGMA table_info({table})")) else {
+        return Vec::new();
     };
-    let rows = match stmt.query_map([], |row| row.get::<_, String>(1)) {
-        Ok(r) => r,
-        Err(_) => return Vec::new(),
+    let Ok(rows) = stmt.query_map([], |row| row.get::<_, String>(1)) else {
+        return Vec::new();
     };
-    rows.filter_map(|r| r.ok()).collect()
+    rows.filter_map(std::result::Result::ok).collect()
 }
 
 /// v1 baseline schema: the exact v0.10 `CREATE TABLE IF NOT EXISTS`
 /// statements, so a fresh database is created at the v0.10 shape and a
 /// genuine v0.10 database file is a no-op here (FND-10).
-const BASELINE_SQL: &str = r##"CREATE TABLE IF NOT EXISTS exercises (
+const BASELINE_SQL: &str = r#"CREATE TABLE IF NOT EXISTS exercises (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, primary_muscle TEXT NOT NULL,
             secondary_json TEXT NOT NULL DEFAULT '[]', equipment_json TEXT NOT NULL DEFAULT '{\"kind\":\"body_weight\"}',
             body_part TEXT NOT NULL DEFAULT '', category TEXT NOT NULL DEFAULT '',
@@ -92,7 +90,7 @@ const BASELINE_SQL: &str = r##"CREATE TABLE IF NOT EXISTS exercises (
             sort_at TEXT NOT NULL DEFAULT '', data_json TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(profile_id, id));
          CREATE INDEX IF NOT EXISTS idx_health_goals_profile ON health_goals(profile_id, sort_at);
          CREATE TABLE IF NOT EXISTS ring_goals (
-            profile_id TEXT PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}');"##;
+            profile_id TEXT PRIMARY KEY, data_json TEXT NOT NULL DEFAULT '{}');"#;
 
 fn apply_v1(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(BASELINE_SQL).map_err(|e| e.to_string())
@@ -103,25 +101,25 @@ fn apply_v2_legacy_columns(conn: &Connection) -> Result<(), String> {
     {
         let mut stmt = conn
             .prepare("PRAGMA table_info(exercises)")
-            .expect("pragma");
+            .map_err(|e| e.to_string())?;
         let cols: Vec<String> = stmt
             .query_map([], |row| row.get::<_, String>(1))
-            .expect("pragma cols")
-            .filter_map(|r| r.ok())
+            .map_err(|e| e.to_string())?
+            .filter_map(std::result::Result::ok)
             .collect();
         if !cols.iter().any(|c| c == "media_json") {
             conn.execute(
                 "ALTER TABLE exercises ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'",
                 [],
             )
-            .expect("add media_json");
+            .map_err(|e| e.to_string())?;
         }
         if !cols.iter().any(|c| c == "owner_profile_id") {
             conn.execute(
                 "ALTER TABLE exercises ADD COLUMN owner_profile_id TEXT NOT NULL DEFAULT ''",
                 [],
             )
-            .expect("add owner_profile_id");
+            .map_err(|e| e.to_string())?;
         }
     }
     // v0.10 migration: session-RPE on health workouts (TRIMP fallback).
@@ -130,7 +128,7 @@ fn apply_v2_legacy_columns(conn: &Connection) -> Result<(), String> {
         .any(|c| c == "rpe")
     {
         conn.execute("ALTER TABLE health_workouts ADD COLUMN rpe REAL", [])
-            .expect("add health_workouts.rpe");
+            .map_err(|e| e.to_string())?;
     }
     // v0.3 migrations: pre-account rows keep working under the legacy
     // profile 'local' until an authenticated user claims them
@@ -143,7 +141,7 @@ fn apply_v2_legacy_columns(conn: &Connection) -> Result<(), String> {
             "ALTER TABLE sessions ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'local'",
             [],
         )
-        .expect("add sessions.profile_id");
+        .map_err(|e| e.to_string())?;
     }
     let _ = conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_sessions_profile ON sessions(profile_id, date)",
@@ -162,7 +160,7 @@ fn apply_v2_legacy_columns(conn: &Connection) -> Result<(), String> {
              DROP TABLE body_weights;
              ALTER TABLE body_weights_new RENAME TO body_weights;",
         )
-        .expect("migrate body_weights to per-profile PK");
+        .map_err(|e| e.to_string())?;
     }
     if !table_column_names(conn, "activities")
         .iter()
@@ -178,7 +176,7 @@ fn apply_v2_legacy_columns(conn: &Connection) -> Result<(), String> {
              DROP TABLE activities;
              ALTER TABLE activities_new RENAME TO activities;",
         )
-        .expect("migrate activities to per-profile PK");
+        .map_err(|e| e.to_string())?;
     }
     // v0.8 migration: sleep nap flag on pre-v0.8 databases.
     if !table_column_names(conn, "health_sleep_sessions")
@@ -189,7 +187,7 @@ fn apply_v2_legacy_columns(conn: &Connection) -> Result<(), String> {
             "ALTER TABLE health_sleep_sessions ADD COLUMN is_nap INTEGER NOT NULL DEFAULT 0",
             [],
         )
-        .expect("add health_sleep_sessions.is_nap");
+        .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -229,12 +227,38 @@ fn apply_v3_v011_security(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn apply_v4_lockout_per_ip(conn: &Connection) -> Result<(), String> {
+    // SEC-02 (item 15): lockout rows are keyed per (email, ip_prefix)
+    // with a ''-prefix global-ceiling row per email. Rebuild the v3
+    // email-only table, carrying existing stamps into the global row.
+    if table_column_names(conn, "auth_lockouts")
+        .iter()
+        .any(|c| c == "ip_prefix")
+    {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS auth_lockouts_new (
+            email TEXT NOT NULL, ip_prefix TEXT NOT NULL DEFAULT '',
+            attempts_json TEXT NOT NULL DEFAULT '[]',
+            updated_at INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (email, ip_prefix));
+         INSERT OR IGNORE INTO auth_lockouts_new (email, ip_prefix, attempts_json, updated_at)
+            SELECT email, '', attempts_json, updated_at FROM auth_lockouts;
+         DROP TABLE auth_lockouts;
+         ALTER TABLE auth_lockouts_new RENAME TO auth_lockouts;",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Ordered migration steps applied by [`run`]: (version, name, apply).
 #[allow(clippy::type_complexity)]
 const MIGRATIONS: &[(i64, &str, fn(&Connection) -> Result<(), String>)] = &[
     (1, "baseline_v010", apply_v1),
     (2, "legacy_columns", apply_v2_legacy_columns),
     (3, "v011_security", apply_v3_v011_security),
+    (4, "lockout_per_ip", apply_v4_lockout_per_ip),
 ];
 
 /// Run every pending migration in order, recording each applied
@@ -243,7 +267,7 @@ const MIGRATIONS: &[(i64, &str, fn(&Connection) -> Result<(), String>)] = &[
 /// a v0.10 database file opens with all rows intact and gains the
 /// v0.11 columns. Each step is itself idempotent (IF NOT EXISTS /
 /// column checks), so a crash mid-run is safe to retry.
-pub fn run(conn: &Connection) -> Result<(), String> {
+pub fn run(conn: &mut Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT '')",
     )
@@ -255,18 +279,23 @@ pub fn run(conn: &Connection) -> Result<(), String> {
         let rows = stmt
             .query_map([], |row| row.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
-        rows.filter_map(|r| r.ok()).collect()
+        rows.filter_map(std::result::Result::ok).collect()
     };
     for (version, _name, apply) in MIGRATIONS {
         if applied.contains(version) {
             continue;
         }
-        apply(conn)?;
-        conn.execute(
+        // Item 6: each migration AND its schema_migrations insert run
+        // in ONE transaction — a crash mid-migration leaves no
+        // half-applied version recorded.
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        apply(&tx)?;
+        tx.execute(
             "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![version, crate::common::now_unix().to_string()],
         )
         .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(())
 }

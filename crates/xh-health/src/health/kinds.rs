@@ -113,7 +113,7 @@ pub struct KindInfo {
     pub name: String,
     pub unit: String,
     pub aggregation: Aggregation,
-    /// Apple HealthKit identifier, when one exists.
+    /// Apple `HealthKit` identifier, when one exists.
     pub apple: Option<String>,
     /// Android Health Connect record name, when one exists.
     pub health_connect: Option<String>,
@@ -140,9 +140,9 @@ pub(crate) fn ki(
         name: name.to_string(),
         unit: unit.to_string(),
         aggregation: agg,
-        apple: apple.map(|s| s.to_string()),
-        health_connect: hc.map(|s| s.to_string()),
-        huawei: hw.map(|s| s.to_string()),
+        apple: apple.map(std::string::ToString::to_string),
+        health_connect: hc.map(std::string::ToString::to_string),
+        huawei: hw.map(std::string::ToString::to_string),
         min,
         max,
     }
@@ -150,7 +150,25 @@ pub(crate) fn ki(
 
 impl HealthKind {
     pub fn as_str(&self) -> &'static str {
-        use HealthKind::*;
+        use HealthKind::{
+            ActiveEnergy, AtrialFibrillationBurden, BasalBodyTemperature, BasalEnergy,
+            BloodGlucose, BloodPressure, BodyFatPercent, BodyMass, BodyMassIndex, BodyTemperature,
+            BodyWaterMass, BoneMass, CervicalMucus, Contraception, CyclingCadence,
+            CyclingFunctionalThresholdPower, CyclingPower, CyclingSpeed, DietaryCaffeine,
+            DietaryCalcium, DietaryCarbohydrates, DietaryEnergy, DietaryFat, DietaryFiber,
+            DietaryIron, DietaryPotassium, DietaryProtein, DietarySodium, DietarySugar,
+            DietaryVitaminC, Distance, Electrocardiogram, ElevationGained,
+            EnvironmentalAudioExposure, ExerciseTime, FlightsClimbed, HeadphoneAudioExposure,
+            HeartRate, HeartRateRecoveryOneMinute, Height, HrvRmssd, HrvSdnn, Hydration, Lactation,
+            LeanBodyMass, Menopause, MenstruationFlow, MindfulMinutes, OvulationTest,
+            OxygenSaturation, Perimenopause, Power, PregnancyTest, ProgesteroneTest, PushCount,
+            RespiratoryRate, RestingHeartRate, RunningCadence, RunningGroundContactTime,
+            RunningPower, RunningSpeed, RunningStrideLength, RunningVerticalOscillation,
+            SexualActivity, SixMinuteWalkDistance, SkinTemperature, SleepingWristTemperature,
+            Speed, StairAscentSpeed, StairDescentSpeed, StandTime, StateOfMind, Steps, Stress,
+            SwimmingStrokeCount, TotalEnergy, Vo2Max, WaistCircumference, WalkingAsymmetryPercent,
+            WalkingDoubleSupportPercent, WalkingSpeed, WalkingSteadiness, WalkingStepLength,
+        };
         match self {
             Steps => "steps",
             Distance => "distance_m",
@@ -264,7 +282,24 @@ impl HealthKind {
 }
 
 pub fn all_kinds() -> Vec<HealthKind> {
-    use HealthKind::*;
+    use HealthKind::{
+        ActiveEnergy, AtrialFibrillationBurden, BasalBodyTemperature, BasalEnergy, BloodGlucose,
+        BloodPressure, BodyFatPercent, BodyMass, BodyMassIndex, BodyTemperature, BodyWaterMass,
+        BoneMass, CervicalMucus, Contraception, CyclingCadence, CyclingFunctionalThresholdPower,
+        CyclingPower, CyclingSpeed, DietaryCaffeine, DietaryCalcium, DietaryCarbohydrates,
+        DietaryEnergy, DietaryFat, DietaryFiber, DietaryIron, DietaryPotassium, DietaryProtein,
+        DietarySodium, DietarySugar, DietaryVitaminC, Distance, Electrocardiogram, ElevationGained,
+        EnvironmentalAudioExposure, ExerciseTime, FlightsClimbed, HeadphoneAudioExposure,
+        HeartRate, HeartRateRecoveryOneMinute, Height, HrvRmssd, HrvSdnn, Hydration, Lactation,
+        LeanBodyMass, Menopause, MenstruationFlow, MindfulMinutes, OvulationTest, OxygenSaturation,
+        Perimenopause, Power, PregnancyTest, ProgesteroneTest, PushCount, RespiratoryRate,
+        RestingHeartRate, RunningCadence, RunningGroundContactTime, RunningPower, RunningSpeed,
+        RunningStrideLength, RunningVerticalOscillation, SexualActivity, SixMinuteWalkDistance,
+        SkinTemperature, SleepingWristTemperature, Speed, StairAscentSpeed, StairDescentSpeed,
+        StandTime, StateOfMind, Steps, Stress, SwimmingStrokeCount, TotalEnergy, Vo2Max,
+        WaistCircumference, WalkingAsymmetryPercent, WalkingDoubleSupportPercent, WalkingSpeed,
+        WalkingSteadiness, WalkingStepLength,
+    };
     vec![
         Steps,
         Distance,
@@ -353,8 +388,8 @@ pub fn all_kinds() -> Vec<HealthKind> {
 }
 
 /// Map an external identifier onto a canonical kind. `system` is one of
-/// "apple" (HKQuantityTypeIdentifier… or the short name), "health_connect"
-/// (Record class names like "StepsRecord") or "huawei"
+/// "apple" (`HKQuantityTypeIdentifier`… or the short name), "`health_connect`"
+/// (Record class names like "`StepsRecord`") or "huawei"
 /// (Health Service Kit constants / com.huawei.* data types).
 pub fn kind_from_external(system: &str, external: &str) -> Option<HealthKind> {
     let ext = external.trim();
@@ -369,8 +404,7 @@ pub fn kind_from_external(system: &str, external: &str) -> Option<HealthKind> {
             "apple" => {
                 info.apple
                     .as_deref()
-                    .map(|a| a == ext || a.ends_with(bare))
-                    .unwrap_or(false)
+                    .is_some_and(|a| a == ext || a.ends_with(bare))
                     && bare.len() > 2
             }
             "health_connect" => info.health_connect.as_deref() == Some(ext),

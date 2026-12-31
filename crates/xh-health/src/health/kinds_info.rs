@@ -1,8 +1,17 @@
 use super::kinds::ki;
 use super::{Aggregation, HealthKind, KindInfo};
 pub(crate) fn info_first(k: &HealthKind) -> Option<KindInfo> {
-    use Aggregation::*;
-    use HealthKind::*;
+    use Aggregation::{Average, Latest, Pair, Sum};
+    use HealthKind::{
+        ActiveEnergy, AtrialFibrillationBurden, BasalEnergy, BloodGlucose, BloodPressure,
+        BodyFatPercent, BodyMass, BodyMassIndex, BodyTemperature, BodyWaterMass, BoneMass,
+        Distance, ElevationGained, ExerciseTime, FlightsClimbed, HeartRate,
+        HeartRateRecoveryOneMinute, Height, HrvRmssd, HrvSdnn, LeanBodyMass, OxygenSaturation,
+        PushCount, RespiratoryRate, RestingHeartRate, RunningSpeed, SixMinuteWalkDistance,
+        SkinTemperature, SleepingWristTemperature, StairAscentSpeed, StairDescentSpeed, StandTime,
+        Steps, TotalEnergy, Vo2Max, WaistCircumference, WalkingAsymmetryPercent,
+        WalkingDoubleSupportPercent, WalkingSpeed, WalkingSteadiness, WalkingStepLength,
+    };
     match k {
         Steps => Some(ki(
             *k,

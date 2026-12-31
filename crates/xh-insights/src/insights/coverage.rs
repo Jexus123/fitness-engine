@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, hrv_daily, round1};
 use serde::Serialize;
 use xh_health::health::{timestamp_date, HealthKind, HealthSample, SleepSession};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -20,11 +20,8 @@ pub fn coverage_score(
     as_of_day: i64,
 ) -> Coverage {
     let window_days = 30i64;
-    let in_window = |d: &str| {
-        daynum(d)
-            .map(|n| n > as_of_day - window_days && n <= as_of_day)
-            .unwrap_or(false)
-    };
+    let in_window =
+        |d: &str| daynum(d).is_some_and(|n| n > as_of_day - window_days && n <= as_of_day);
     let mut sleep_dates: Vec<String> = Vec::new();
     for s in sleeps.iter().filter(|s| !s.is_nap) {
         if let Some(d) = timestamp_date(&s.end_at) {

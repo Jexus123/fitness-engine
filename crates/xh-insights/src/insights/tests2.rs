@@ -13,7 +13,7 @@ fn cycle_deviation_ovulation_and_menopause_notice() {
             let d = day_number_to_date(base + k);
             samples.push(smp(
                 HealthKind::MenstruationFlow,
-                &format!("{}T08:00:00Z", d),
+                &format!("{d}T08:00:00Z"),
                 3.0,
                 "code",
             ));
@@ -26,7 +26,7 @@ fn cycle_deviation_ovulation_and_menopause_notice() {
         let v = if k >= 14 { 36.7 } else { 36.4 };
         samples.push(smp(
             HealthKind::BasalBodyTemperature,
-            &format!("{}T06:00:00Z", d),
+            &format!("{d}T06:00:00Z"),
             v,
             "degC",
         ));
@@ -108,7 +108,17 @@ fn assessments_validate_and_band() {
     })
     .unwrap();
     assert!(risky.safety_flag);
-    assert!(risky.safety_message.contains("112") && risky.safety_message.contains("0800-800-2000"));
+    assert!(risky.safety_message.contains("112") && risky.safety_message.contains("0800 800 2000"));
+    assert!(risky.safety_message.contains("She Writes Woman"));
+    assert_eq!(
+        crisis_line_for_locale("us"),
+        Some(CRISIS_LINES.iter().find(|(c, _)| *c == "US").unwrap().1)
+    );
+    assert!(crisis_line_for_locale("US").unwrap().contains("988"));
+    assert!(crisis_line_for_locale("NG")
+        .unwrap()
+        .contains("She Writes Woman"));
+    assert!(crisis_line_for_locale("XX").is_none());
     let calm = validate_assessment(MentalAssessment {
         kind: "phq9".into(),
         taken_at: "2026-12-30T08:00:00Z".into(),
@@ -147,7 +157,7 @@ fn medication_adherence_and_labs() {
                 id: String::new(),
                 medication_id: "m1".into(),
                 medication_name: "Metformin".into(),
-                taken_at: format!("{}T08:00:00Z", d),
+                taken_at: format!("{d}T08:00:00Z"),
                 taken: true,
                 source: "manual".into(),
                 external_id: None,
@@ -214,7 +224,7 @@ fn sensor_records_contract() {
     for kind in SENSOR_RECORD_KINDS {
         let mut r = base.clone();
         r.record_kind = kind.to_string();
-        r.external_id = Some(format!("x-{}", kind));
+        r.external_id = Some(format!("x-{kind}"));
         assert!(validate_sensor_record(r).is_ok(), "{}", kind);
     }
 }
@@ -275,7 +285,10 @@ fn new_kinds_map_and_convert() {
         "degF",
     );
     assert!((b.value - 37.0).abs() < 0.01);
-    assert!(smp(HealthKind::Stress, "2026-12-30T06:00:00Z", 50.0, "score").value == 50.0);
+    assert_eq!(
+        smp(HealthKind::Stress, "2026-12-30T06:00:00Z", 50.0, "score").value,
+        50.0
+    );
     assert_eq!(xh_health::health::all_kinds().len(), 83);
 }
 #[test]
@@ -294,7 +307,7 @@ fn readiness_signs_at_baseline_and_both_directions() {
         let mut v = Vec::new();
         for i in 0..14 {
             let d = day_number_to_date(daynum("2026-12-15").unwrap() + i);
-            v.push(smp(kind, &format!("{}T06:00:00Z", d), base, &unit));
+            v.push(smp(kind, &format!("{d}T06:00:00Z"), base, &unit));
         }
         v.push(smp(kind, "2026-12-29T06:00:00Z", latest, &unit));
         v
@@ -358,13 +371,13 @@ fn hrv_series_never_merges_sdnn_and_rmssd() {
         let d = day_number_to_date(daynum("2026-12-19").unwrap() + i);
         v.push(smp(
             HealthKind::HrvSdnn,
-            &format!("{}T06:00:00Z", d),
+            &format!("{d}T06:00:00Z"),
             50.0,
             "ms",
         ));
         v.push(smp(
             HealthKind::HrvRmssd,
-            &format!("{}T06:00:00Z", d),
+            &format!("{d}T06:00:00Z"),
             90.0,
             "ms",
         ));
@@ -387,8 +400,8 @@ fn sleep_score_uses_last_13_nights() {
         let d = day_number_to_date(daynum("2026-12-01").unwrap() + i);
         let next = day_number_to_date(daynum("2026-12-01").unwrap() + i + 1);
         sessions.push(night(
-            &format!("{}T23:00:00Z", d),
-            &format!("{}T07:00:00Z", next),
+            &format!("{d}T23:00:00Z"),
+            &format!("{next}T07:00:00Z"),
             420.0,
             100.0,
             80.0,
@@ -399,8 +412,8 @@ fn sleep_score_uses_last_13_nights() {
         let d = day_number_to_date(daynum("2026-12-01").unwrap() + i);
         let next = day_number_to_date(daynum("2026-12-01").unwrap() + i + 1);
         sessions.push(night(
-            &format!("{}T04:00:00Z", d),
-            &format!("{}T12:00:00Z", next),
+            &format!("{d}T04:00:00Z"),
+            &format!("{next}T12:00:00Z"),
             420.0,
             100.0,
             80.0,
@@ -427,10 +440,7 @@ fn race_predictor_daniels_gilbert_vdot50() {
         let got = daniels_gilbert_time_min(dist, 50.0).unwrap();
         assert!(
             (got - expect_min).abs() / expect_min < 0.01,
-            "{}m got {} expect {}",
-            dist,
-            got,
-            expect_min
+            "{dist}m got {got} expect {expect_min}"
         );
     };
     check(5000.0, 19.0 + 57.0 / 60.0);
@@ -511,7 +521,7 @@ fn bp_protocol_pairs_and_flags() {
     for i in 0..7 {
         let d = day_number_to_date(daynum("2026-12-20").unwrap() + i);
         for ts in ["T08:00:00Z", "T08:01:00Z", "T19:00:00Z", "T19:01:00Z"] {
-            samples.push(bp(&format!("{}{}", d, ts), 140.0, 90.0));
+            samples.push(bp(&format!("{d}{ts}"), 140.0, 90.0));
         }
     }
     let p = bp_protocol(&samples);

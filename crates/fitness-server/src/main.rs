@@ -11,15 +11,19 @@ use std::net::SocketAddr;
 
 #[tokio::main]
 async fn main() {
-    let config = Config::from_env();
+    let config = Config::from_env_result().expect("load fitness configuration");
     let state = fitness_server::db::Db::open(&config).expect("open fitness database");
 
-    // Periodic pruning of expired rate-limit buckets (SEC-02).
+    // Periodic pruning (SEC-02): expired rate-limit buckets plus
+    // auth_lockouts rows older than the 1-hour window (item 15).
     let rate = state.rate.clone();
+    let prune_state = state.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-            rate.prune_expired(fitness_server::common::now_unix());
+            let now = fitness_server::common::now_unix();
+            rate.prune_expired(now);
+            fitness_server::middleware::rate_limit::prune_auth_lockouts(&prune_state, now);
         }
     });
 

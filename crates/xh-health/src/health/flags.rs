@@ -1,5 +1,5 @@
 use super::summary::sorted_samples;
-use super::*;
+use super::{HealthKind, HealthSample, SleepSession};
 use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HealthFlag {
@@ -17,7 +17,10 @@ pub struct HealthFlag {
 /// thresholds for a personal health record (the same style of ranges the
 /// platform health apps annotate), not a diagnosis.
 pub fn range_flags(samples: &[HealthSample], sleeps: &[SleepSession]) -> Vec<HealthFlag> {
-    use HealthKind::*;
+    use HealthKind::{
+        BloodGlucose, BloodPressure, BodyTemperature, HeartRate, OxygenSaturation, RespiratoryRate,
+        RestingHeartRate,
+    };
     let sorted = sorted_samples(samples);
     let mut out = Vec::new();
     let push = |out: &mut Vec<HealthFlag>, s: &HealthSample, label: &str, note: &str| {
@@ -45,10 +48,10 @@ pub fn range_flags(samples: &[HealthSample], sleeps: &[SleepSession]) -> Vec<Hea
                 "Heart rate above 200 bpm.",
             ),
             HeartRate if s.value < 40.0 => {
-                push(&mut out, s, "heart_rate_low", "Heart rate below 40 bpm.")
+                push(&mut out, s, "heart_rate_low", "Heart rate below 40 bpm.");
             }
             OxygenSaturation if s.value < 90.0 => {
-                push(&mut out, s, "spo2_low", "Blood oxygen below 90%.")
+                push(&mut out, s, "spo2_low", "Blood oxygen below 90%.");
             }
             OxygenSaturation if s.value < 95.0 => push(
                 &mut out,

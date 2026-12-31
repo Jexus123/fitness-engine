@@ -27,7 +27,7 @@ impl RingGoals {
             ("stand_hours", self.stand_hours),
         ] {
             if !v.is_finite() || v < 0.0 {
-                return Err(format!("{} must be a finite number >= 0", name));
+                return Err(format!("{name} must be a finite number >= 0"));
             }
         }
         Ok(())
@@ -73,18 +73,9 @@ impl WeeklyRingGoals {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DayActivity {
-    pub date: String,
-    #[serde(default)]
-    pub move_kcal: f64,
-    #[serde(default)]
-    pub exercise_min: f64,
-    #[serde(default)]
-    pub stand_hours: f64,
-    #[serde(default)]
-    pub steps: u32,
-}
+/// Canonical definition now lives in `xh-model` (item 31); re-exported
+/// here so `xh_strength::rings::DayActivity` keeps working.
+pub use xh_model::model::DayActivity;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Rings {
@@ -346,7 +337,7 @@ fn evaluate_awards_with(
         "Close all three rings every day of one Mon-Sun week.",
     );
     if let Some((y, m)) = perfect_month(&closed) {
-        let detail = format!("Close all three rings every day of {:04}-{:02}.", y, m);
+        let detail = format!("Close all three rings every day of {y:04}-{m:02}.");
         push(&mut out, true, "perfect_month", "Perfect Month", &detail);
     }
     let streak = match days
@@ -407,7 +398,7 @@ fn perfect_month(closed: &BTreeSet<i64>) -> Option<(i64, i64)> {
         months.insert((date[0..4].parse().ok()?, date[5..7].parse().ok()?));
     }
     for (y, m) in months {
-        let first = date_to_day_number(&format!("{:04}-{:02}-01", y, m))?;
+        let first = date_to_day_number(&format!("{y:04}-{m:02}-01"))?;
         let next = if m == 12 {
             date_to_day_number(&format!("{:04}-01-01", y + 1))?
         } else {
@@ -547,16 +538,16 @@ mod tests {
             .iter()
             .map(|a| a.id.clone())
             .collect();
-        assert!(!ids.contains(&"perfect_week".to_string()), "{:?}", ids);
+        assert!(!ids.contains(&"perfect_week".to_string()), "{ids:?}");
         // Mon 21 - Sun 27 Dec 2026 all closed -> Perfect Week.
         let week: Vec<_> = (21..=27)
-            .map(|d| closed(&format!("2026-12-{:02}", d)))
+            .map(|d| closed(&format!("2026-12-{d:02}")))
             .collect();
         let ids: Vec<String> = evaluate_awards(&week, goals, 0, 0)
             .iter()
             .map(|a| a.id.clone())
             .collect();
-        assert!(ids.contains(&"perfect_week".to_string()), "{:?}", ids);
+        assert!(ids.contains(&"perfect_week".to_string()), "{ids:?}");
         // Feb 2027 has 28 days: all closed -> Perfect Month; one missing -> not.
         let feb_first = date_to_day_number("2027-02-01").unwrap();
         let feb: Vec<_> = (0..28)
@@ -566,7 +557,7 @@ mod tests {
             .iter()
             .map(|a| a.id.clone())
             .collect();
-        assert!(ids.contains(&"perfect_month".to_string()), "{:?}", ids);
+        assert!(ids.contains(&"perfect_month".to_string()), "{ids:?}");
         let feb_hole: Vec<_> = feb
             .iter()
             .filter(|d| d.date != "2027-02-14")
@@ -576,7 +567,7 @@ mod tests {
             .iter()
             .map(|a| a.id.clone())
             .collect();
-        assert!(!ids.contains(&"perfect_month".to_string()), "{:?}", ids);
+        assert!(!ids.contains(&"perfect_month".to_string()), "{ids:?}");
     }
 
     #[test]

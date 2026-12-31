@@ -1,7 +1,7 @@
-use crate::common::*;
-use crate::db::sessions::*;
+use crate::common::{err, ApiError};
+use crate::db::sessions::{session_owner, upsert_session};
 use crate::db::AppState;
-use crate::middleware::auth::*;
+use crate::middleware::auth::auth_user;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -64,7 +64,7 @@ pub(crate) async fn import_csv_handler(
     headers: HeaderMap,
     Json(p): Json<CsvPayload>,
 ) -> Result<Json<Value>, ApiError> {
-    let sessions = parse_strong_hevy_csv(&p.csv).map_err(|e| err(StatusCode::BAD_REQUEST, &e))?;
+    let sessions = parse_strong_hevy_csv(&p.csv)?;
     let conn = db.get();
     let user = auth_user(&conn, &headers)?;
     for s in &sessions {

@@ -1,4 +1,4 @@
-use super::*;
+use super::{daily_map, daynum, mean, round1, window_values};
 use serde::Serialize;
 use xh_health::health::{HealthKind, HealthSample};
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,9 +55,10 @@ pub fn mobility_trends(samples: &[HealthSample]) -> Vec<MobilityTrend> {
                     pct = Some(round1((r - b) / b.abs() * 100.0));
                     let p = pct.unwrap_or(0.0);
                     let thresh = match kind {
-                        HealthKind::StairAscentSpeed | HealthKind::StairDescentSpeed => 10.0,
+                        HealthKind::StairAscentSpeed
+                        | HealthKind::StairDescentSpeed
+                        | HealthKind::WalkingDoubleSupportPercent => 10.0,
                         HealthKind::WalkingAsymmetryPercent => 20.0,
-                        HealthKind::WalkingDoubleSupportPercent => 10.0,
                         HealthKind::WalkingSteadiness => 3.0,
                         _ => 5.0,
                     };
@@ -67,7 +68,7 @@ pub fn mobility_trends(samples: &[HealthSample]) -> Vec<MobilityTrend> {
                         p >= thresh
                     };
                     if bad {
-                        alert = Some(format!("{} drifting down/up vs your 90-day baseline ({:+.1}%) — worth watching; trend only, not an event classification", label, p));
+                        alert = Some(format!("{label} drifting down/up vs your 90-day baseline ({p:+.1}%) — worth watching; trend only, not an event classification"));
                         alert = alert
                             .map(|a| a.replace("down/up", if *worse_down { "down" } else { "up" }));
                     }

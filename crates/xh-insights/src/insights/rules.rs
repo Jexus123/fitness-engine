@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    bp_protocol, daily_map, daynum, glucose_tir, hrv_daily, mean, median, readiness,
+    sleep_consistency, window_values,
+};
 use serde::Serialize;
 use xh_health::health::{HealthKind, HealthSample, HealthWorkout, SleepSession};
 use xh_model::model::day_number_to_date;
@@ -43,7 +46,7 @@ pub fn rule_insights(
         days.sort_by_key(|a| a.0);
         if days.len() >= 17 {
             let latest3: Vec<f64> = days.iter().rev().take(3).map(|x| x.1).collect();
-            let last_day = days.last().map(|x| x.0).unwrap_or(0);
+            let last_day = days.last().map_or(0, |x| x.0);
             let base_vals: Vec<f64> = days
                 .iter()
                 .filter(|(n, _)| *n <= last_day - 3 && *n > last_day - 31)
@@ -63,7 +66,7 @@ pub fn rule_insights(
         if let Some(debt) = cons.sleep_debt_7d_min {
             if debt >= 300.0 {
                 out.push(Insight { kind: "sleep_debt".into(), severity: "watch".into(),
-                text: format!("Sleep debt over the last 7 logged nights is about {:.0} minutes against an 8h target — an earlier night would pay it back.", debt) });
+                text: format!("Sleep debt over the last 7 logged nights is about {debt:.0} minutes against an 8h target — an earlier night would pay it back.") });
             }
         }
     }
@@ -78,13 +81,13 @@ pub fn rule_insights(
                     out.push(Insight {
                         kind: "vo2_trend".into(),
                         severity: "positive".into(),
-                        text: format!("VO2 max trending up: {:.1} vs {:.1} last month.", a, b),
+                        text: format!("VO2 max trending up: {a:.1} vs {b:.1} last month."),
                     });
                 } else if b - a >= 1.0 {
                     out.push(Insight {
                         kind: "vo2_trend".into(),
                         severity: "watch".into(),
-                        text: format!("VO2 max trending down: {:.1} vs {:.1} last month.", a, b),
+                        text: format!("VO2 max trending down: {a:.1} vs {b:.1} last month."),
                     });
                 }
             }
@@ -129,7 +132,7 @@ pub fn rule_insights(
         if let Some(below) = tir.below_percent {
             if tir.readings >= 20 && below >= 4.0 {
                 out.push(Insight { kind: "glucose_below_range".into(), severity: "watch".into(),
-                    text: format!("{:.0}% of stored glucose readings are below 3.9 mmol/L — worth reviewing the pattern with your clinician.", below) });
+                    text: format!("{below:.0}% of stored glucose readings are below 3.9 mmol/L — worth reviewing the pattern with your clinician.") });
             }
         }
     }
@@ -145,8 +148,7 @@ pub fn rule_insights(
                         kind: "stress_trend".into(),
                         severity: "watch".into(),
                         text: format!(
-                            "Logged stress averaging {:.0}/99 this week vs {:.0}/99 last week.",
-                            a, b
+                            "Logged stress averaging {a:.0}/99 this week vs {b:.0}/99 last week."
                         ),
                     });
                 }

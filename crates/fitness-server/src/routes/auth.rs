@@ -1,18 +1,20 @@
-use crate::common::*;
-use crate::db::users::*;
+use crate::common::{chrono_today, err, random_bytes, ApiError};
+use crate::db::users::{load_user_by_email, load_user_by_id};
 use crate::db::AppState;
-use crate::middleware::auth::*;
-use crate::middleware::rate_limit::check_auth_rate;
+use crate::middleware::auth::{
+    auth_json_response, auth_user, authz_err, client_ip, cookie_secure_for, device_label,
+    ip_prefix, make_auth_session, token_from_headers, PeerIp,
+};
+use crate::middleware::rate_limit::{check_auth_rate, clear_auth_email};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
 use fitness_core::{
-    authenticate_account, dummy_argon2_hash, hash_session_token, new_profile_id,
-    password_hash_needs_upgrade, verify_password_argon2, UserAccount, LEGACY_PROFILE_ID,
-    SESSION_TTL_SECS,
+    hash_session_token, new_profile_id, password_hash_needs_upgrade, verify_password_any,
+    UserAccount, LEGACY_PROFILE_ID, SESSION_ABSOLUTE_TTL_SECS,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -45,21 +47,18 @@ pub(crate) async fn register_handler(
     }
     let ip = client_ip(&headers, peer.0, db.config.trust_proxy);
     check_auth_rate(&db, &ip, &p.email)?;
-    let existing = {
-        let conn = db.get();
-        load_all_users(&conn)
-    };
     let profile_id = new_profile_id(&random_bytes(16)).map_err(|e| authz_err(&e))?;
     let email = fitness_core::normalize_email(&p.email).map_err(|e| authz_err(&e))?;
     fitness_core::validate_password(&p.password).map_err(|e| authz_err(&e))?;
-    if existing.iter().any(|u| u.email == email) {
-        return Err(err(StatusCode::CONFLICT, "email already registered"));
+    // Item 12: single SELECT by email — never load every user.
+    {
+        let conn = db.get();
+        if load_user_by_email(&conn, &email).is_some() {
+            return Err(err(StatusCode::CONFLICT, "email already registered"));
+        }
     }
     // Argon2id (SEC-01) runs on the blocking pool behind a semaphore
-    // sized to the CPU count, outside any DB connection, so hashing
-    // can neither stall requests nor exhaust the CPU. Test builds use
-    // fast parameters via Config (m=256 KiB, t=1), so registration in
-    // debug completes in well under a second.
+    // sized to the CPU count, outside any DB connection.
     let argon_params = db.config.argon2_params();
     let semaphore = db.hash_semaphore.clone();
     let permit = semaphore
@@ -83,22 +82,32 @@ pub(crate) async fn register_handler(
         created_at: chrono_today(),
     };
     let conn = db.get();
-    conn.execute(
+    // Item 12: the UNIQUE(email) constraint is the race backstop —
+    // a constraint violation on INSERT maps to 409, never 500.
+    match conn.execute(
         "INSERT INTO users (id,email,display_name,password_hash,created_at) VALUES (?1,?2,?3,?4,?5)",
         params![account.id, account.email, account.display_name, account.password_hash, account.created_at],
-    )
-    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    // Password credential record in the passkey-ready credential store.
+    ) {
+        Ok(_) => {}
+        Err(e) if e.to_string().contains("UNIQUE constraint failed") => {
+            return Err(err(StatusCode::CONFLICT, "email already registered"));
+        }
+        Err(e) => return Err(err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())),
+    }
     let _ = conn.execute(
         "INSERT INTO credentials (id,user_id,kind,credential_id,public_key,created_at) VALUES (?1,?2,'password',NULL,'',?3)",
         params![format!("{}-password", account.id), account.id, account.created_at],
     );
     let (token, expires) =
         make_auth_session(&conn, &account.id, &device_label(&headers), &ip_prefix(&ip))?;
+    drop(conn);
+    clear_auth_email(&db, &ip, &account.email);
+    // Item 17: the session token travels ONLY in the HttpOnly cookie —
+    // never in the JSON body, which would defeat HttpOnly.
     let mut resp = auth_json_response(
-        json!({"user": account.public_json(), "token": token, "token_type": "bearer", "expires_at": expires}),
+        json!({"user": account.public_json(), "expires_at": expires}),
         &token,
-        SESSION_TTL_SECS,
+        SESSION_ABSOLUTE_TTL_SECS,
         cookie_secure_for(&headers, &db.config),
     );
     *resp.status_mut() = StatusCode::CREATED;
@@ -116,68 +125,78 @@ pub(crate) async fn login_handler(
     }
     let ip = client_ip(&headers, peer.0, db.config.trust_proxy);
     check_auth_rate(&db, &ip, &p.email)?;
-    let users = {
+    // Item 12: SELECT by email only.
+    let email_norm = fitness_core::normalize_email(&p.email).unwrap_or_default();
+    let account_opt = {
         let conn = db.get();
-        load_all_users(&conn)
+        load_user_by_email(&conn, &email_norm)
     };
-    // Password verification (PBKDF2) runs on the blocking pool with no
-    // DB connection held, so a slow verify cannot stall requests (item 20).
-    let email_for_verify = p.email.clone();
-    let password_for_verify = p.password.clone();
+    // Item 7 (timing oracle): exactly ONE verify per attempt — against
+    // the stored hash for a known email, against the dummy hash
+    // computed ONCE in Db::open for an unknown email. No DB connection
+    // is held across the blocking verify (item 11).
     let argon_params = db.config.argon2_params();
+    let dummy_hash = db.dummy_hash().to_string();
+    let password_for_verify = p.password.clone();
     let semaphore = db.hash_semaphore.clone();
     let permit = semaphore
         .acquire_owned()
         .await
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
-    // Verification accepts both Argon2id and legacy PBKDF2 hashes
-    // (SEC-01); unknown emails spend the same Argon2id cost against a
-    // dummy hash so timing does not reveal which emails exist.
     let found = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        match authenticate_account(&users, &email_for_verify, &password_for_verify) {
-            Ok(u) => Some(u.clone()),
-            Err(_) => {
-                let email_norm =
-                    fitness_core::normalize_email(&email_for_verify).unwrap_or_default();
-                if !users.iter().any(|u| u.email == email_norm) {
-                    let _ = verify_password_argon2(
-                        &password_for_verify,
-                        &dummy_argon2_hash(&argon_params),
-                    );
-                }
+        if let Some(acct) = &account_opt {
+            if verify_password_any(&password_for_verify, &acct.password_hash) {
+                Some(acct.clone())
+            } else {
                 None
             }
+        } else {
+            let _ = verify_password_any(&password_for_verify, &dummy_hash);
+            None
         }
     })
     .await
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     let account =
         found.ok_or_else(|| err(StatusCode::UNAUTHORIZED, "invalid email or password"))?;
-    let conn = db.get();
-    // SEC-01 upgrade path: any legacy PBKDF2 hash (or sub-floor
-    // Argon2id) is transparently rehashed to Argon2id on login.
-    if password_hash_needs_upgrade(&account.password_hash) {
-        let argon_params = db.config.argon2_params();
-        let semaphore = db.hash_semaphore.clone();
-        if let Ok(permit) = semaphore.acquire_owned().await {
-            let password_for_hash = p.password.clone();
-            let salt = random_bytes(16);
-            let rehashed = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                fitness_core::hash_password_argon2(&password_for_hash, &salt, &argon_params)
-            })
-            .await;
-            if let Ok(Ok(upgraded)) = rehashed {
-                let _ = conn.execute(
-                    "UPDATE users SET password_hash=?1 WHERE id=?2",
-                    params![upgraded, account.id],
-                );
+    // Item 15: successes never count toward lockout.
+    clear_auth_email(&db, &ip, &account.email);
+    // Items 9+11: decide + compute the Argon2id upgrade against the
+    // CONFIGURED params BEFORE taking a DB connection; the connection
+    // is then held only for the UPDATE and session insert.
+    let upgraded_hash: Option<String> =
+        if password_hash_needs_upgrade(&account.password_hash, &argon_params) {
+            let semaphore = db.hash_semaphore.clone();
+            match semaphore.acquire_owned().await {
+                Ok(permit) => {
+                    let password_for_hash = p.password.clone();
+                    let salt = random_bytes(16);
+                    let params2 = argon_params;
+                    let rehashed = tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        fitness_core::hash_password_argon2(&password_for_hash, &salt, &params2)
+                    })
+                    .await;
+                    match rehashed {
+                        Ok(Ok(upgraded)) => Some(upgraded),
+                        _ => None,
+                    }
+                }
+                Err(_) => None,
             }
-        }
+        } else {
+            None
+        };
+    let conn = db.get();
+    if let Some(upgraded) = &upgraded_hash {
+        let _ = conn.execute(
+            "UPDATE users SET password_hash=?1 WHERE id=?2",
+            params![upgraded, account.id],
+        );
     }
-    // SEC-03: rotate the session — a fresh token is issued and any
-    // token the caller presented for this account is retired.
+    // SEC-03: rotate the session — retire any token presented for
+    // this account, then issue a fresh one.
     if let Some(old_token) = token_from_headers(&headers) {
         let _ = conn.execute(
             "DELETE FROM auth_sessions WHERE token_hash=?1 AND user_id=?2",
@@ -187,9 +206,9 @@ pub(crate) async fn login_handler(
     let (token, expires) =
         make_auth_session(&conn, &account.id, &device_label(&headers), &ip_prefix(&ip))?;
     Ok(auth_json_response(
-        json!({"user": account.public_json(), "token": token, "token_type": "bearer", "expires_at": expires}),
+        json!({"user": account.public_json(), "expires_at": expires}),
         &token,
-        SESSION_TTL_SECS,
+        SESSION_ABSOLUTE_TTL_SECS,
         cookie_secure_for(&headers, &db.config),
     ))
 }
@@ -225,10 +244,14 @@ pub(crate) async fn me_handler(
     Ok(Json(json!({"user": account.public_json()})))
 }
 
-pub(crate) async fn passkey_status_handler() -> Json<Value> {
+pub(crate) async fn passkey_status_handler(State(db): State<AppState>) -> Json<Value> {
     Json(json!({
         "webauthn_available": false,
-        "rp_id": std::env::var("FITNESS_WEBAUTHN_RP_ID").ok(),
+        "rp_id": if db.config.webauthn_rp_id.is_empty() {
+            Value::Null
+        } else {
+            json!(db.config.webauthn_rp_id)
+        },
         "credential_store_ready": true,
         "password_sign_in": true,
         "note": "Password sign-in and session tokens are live. The credential store (credentials table, binds credential id + public key to a profile, sign-count clone detection in fitness-core) is ready, but passkey assertion verification needs the XEN system credential/authenticator service. This server does not accept client-supplied passkey blobs as login proof.",
@@ -241,6 +264,23 @@ pub(crate) async fn claim_legacy_handler(
 ) -> Result<Json<Value>, ApiError> {
     let conn = db.get();
     let user = auth_user(&conn, &headers)?;
+    // Item 24: legacy "local" data may be claimed ONLY by the first
+    // registered account — any later account gets 403, so nobody can
+    // sweep a server's pre-account data after the owner exists.
+    let first_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM users ORDER BY rowid ASC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .unwrap_or_default();
+    if first_id.as_deref() != Some(user.id.as_str()) {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "legacy data can only be claimed by the first registered account",
+        ));
+    }
     let legacy = LEGACY_PROFILE_ID;
     // Caller wins date/doc collisions; legacy rows then move to the caller.
     let _ = conn.execute(
@@ -284,8 +324,7 @@ pub(crate) async fn claim_legacy_handler(
         "health_goals",
     ] {
         let sql = format!(
-            "DELETE FROM {} WHERE profile_id=?1 AND id IN (SELECT id FROM {} WHERE profile_id=?2)",
-            t, t
+            "DELETE FROM {t} WHERE profile_id=?1 AND id IN (SELECT id FROM {t} WHERE profile_id=?2)"
         );
         let _ = conn.execute(&sql, params![user.id, legacy]);
     }
@@ -346,7 +385,7 @@ pub(crate) async fn claim_legacy_handler(
         "sensor_records",
         "health_goals",
     ] {
-        let sql = format!("UPDATE {} SET profile_id=?1 WHERE profile_id=?2", t);
+        let sql = format!("UPDATE {t} SET profile_id=?1 WHERE profile_id=?2");
         claimed_extra[t] = json!(conn.execute(&sql, params![user.id, legacy]).unwrap_or(0));
     }
     Ok(Json(json!({

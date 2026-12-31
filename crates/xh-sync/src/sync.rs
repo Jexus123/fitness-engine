@@ -68,7 +68,7 @@ pub fn merge_json(base: &Value, local: &Value, remote: &Value) -> Result<Value, 
             let bv = bm.get(key);
             let lv = lm.get(key);
             let rv = rm.get(key);
-            let child = format!("{}.{}", path, key);
+            let child = format!("{path}.{key}");
             if lv == rv {
                 if let Some(v) = lv {
                     out.insert(key.clone(), v.clone());
@@ -197,7 +197,7 @@ pub fn merge_field_level(
 // ---------- Pairing codes (foundation) ----------
 
 fn fnv1a(bytes: &[u8], mut h: u64) -> u64 {
-    const PRIME: u64 = 0x100000001b3;
+    const PRIME: u64 = 0x0100_0000_01b3;
     for &b in bytes {
         h ^= b as u64;
         h = h.wrapping_mul(PRIME);
@@ -209,12 +209,12 @@ fn fnv1a(bytes: &[u8], mut h: u64) -> u64 {
 /// Foundation only: it proves two devices derived the same code from the
 /// same inputs; real pairing still needs an authenticated channel.
 pub fn generate_pairing_code(material: &str, counter: u64) -> String {
-    let mut h = fnv1a(material.as_bytes(), 0xcbf29ce484222325);
-    for round in 0..(counter as usize + 1) {
+    let mut h = fnv1a(material.as_bytes(), 0xcbf2_9ce4_8422_2325);
+    for round in 0..=(counter as usize) {
         h = fnv1a(&round.to_le_bytes(), h);
         h = fnv1a(material.as_bytes(), h);
         h ^= h >> 29;
-        h = h.wrapping_mul(0x880355f21e6d1965);
+        h = h.wrapping_mul(0x8803_55f2_1e6d_1965);
     }
     format!("{:06}", h % 1_000_000)
 }
@@ -322,11 +322,13 @@ mod tests {
 
 #[cfg(test)]
 mod prop_tests {
-    //! FND-05 property tests: merge_json is idempotent and commutative
-    //! on disjoint fields (1,000 cases each).
+    //! FND-05 property tests: `merge_json` is idempotent, and commutative
+    //! on disjoint fields — with random key sets, nested objects,
+    //! arrays and strings on each side (not just {"a":x} vs {"b":y}).
     use super::*;
+    use proptest::collection::vec as prop_vec;
     use proptest::prelude::*;
-    use serde_json::json;
+    use serde_json::{json, Map};
 
     fn leaf() -> impl Strategy<Value = Value> {
         prop_oneof![
@@ -334,6 +336,40 @@ mod prop_tests {
             any::<bool>().prop_map(Value::from),
             ".*".prop_map(Value::from),
         ]
+    }
+
+    fn arb_value() -> impl Strategy<Value = Value> {
+        leaf().prop_recursive(3, 12, 4, |inner| {
+            prop_oneof![
+                inner.clone().prop_map(|v| json!([v])),
+                inner.clone().prop_map(|v| json!({"n": v})),
+                prop_vec(inner.clone(), 0..=3).prop_map(Value::Array),
+                prop_vec((".{1,4}", inner.clone()), 0..=3).prop_map(|pairs| {
+                    let mut map = Map::new();
+                    for (k, v) in pairs {
+                        map.insert(k, v);
+                    }
+                    Value::Object(map)
+                }),
+            ]
+        })
+    }
+
+    fn entries(prefix: &str) -> impl Strategy<Value = Vec<(String, Value)>> + use<'_> {
+        prop_vec(("[a-z]{1,3}", arb_value()), 0..=4).prop_map(move |pairs| {
+            // Namespace every key by side so the two sides are disjoint
+            // by construction, whatever the generated suffixes are.
+            let mut seen = std::collections::HashSet::new();
+            pairs
+                .into_iter()
+                .rev()
+                .map(|(k, v)| (format!("{prefix}_{k}"), v))
+                .filter(|(k, _)| seen.insert(k.clone()))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect()
+        })
     }
 
     proptest! {
@@ -347,16 +383,74 @@ mod prop_tests {
 
         #[test]
         fn merge_is_commutative_on_disjoint_fields(
-            x in any::<i64>(),
-            y in any::<i64>(),
+            common in entries("c"),
+            left in entries("l"),
+            right in entries("r"),
+            nested_common in arb_value(),
+            nested_left in arb_value(),
+            nested_right in arb_value(),
         ) {
-            let base = json!({});
-            let local = json!({"a": x});
-            let remote = json!({"b": y});
+            // Base carries the common fields only; each side adds its
+            // own disjoint keys, including inside a shared nested
+            // object. The merge must be the union, either order.
+            let mut base_map = Map::new();
+            let mut local_map = Map::new();
+            let mut remote_map = Map::new();
+            for (k, v) in &common {
+                base_map.insert(k.clone(), v.clone());
+                local_map.insert(k.clone(), v.clone());
+                remote_map.insert(k.clone(), v.clone());
+            }
+            let base_nested = json!({"shared": nested_common});
+            base_map.insert("nested".to_string(), base_nested.clone());
+            let mut local_nested = match base_nested.clone() {
+                Value::Object(m) => m,
+                other => {
+                    let mut m = Map::new();
+                    m.insert("shared".to_string(), other);
+                    m
+                }
+            };
+            local_nested.insert("only_local".to_string(), nested_left);
+            local_map.insert("nested".to_string(), Value::Object(local_nested));
+            let mut remote_nested = match base_nested {
+                Value::Object(m) => m,
+                other => {
+                    let mut m = Map::new();
+                    m.insert("shared".to_string(), other);
+                    m
+                }
+            };
+            remote_nested.insert("only_remote".to_string(), nested_right);
+            remote_map.insert("nested".to_string(), Value::Object(remote_nested));
+            for (k, v) in &left {
+                local_map.insert(k.clone(), v.clone());
+            }
+            for (k, v) in &right {
+                remote_map.insert(k.clone(), v.clone());
+            }
+            let base = Value::Object(base_map);
+            let local = Value::Object(local_map);
+            let remote = Value::Object(remote_map);
             let lr = merge_json(&base, &local, &remote).expect("merge local/remote");
             let rl = merge_json(&base, &remote, &local).expect("merge remote/local");
             prop_assert_eq!(lr.clone(), rl);
-            prop_assert_eq!(lr, json!({"a": x, "b": y}));
+            let merged = lr.as_object().expect("merged object");
+            for (k, v) in &common {
+                prop_assert_eq!(merged.get(k), Some(v));
+            }
+            for (k, v) in &left {
+                prop_assert_eq!(merged.get(k), Some(v));
+            }
+            for (k, v) in &right {
+                prop_assert_eq!(merged.get(k), Some(v));
+            }
+            let nested = merged.get("nested").and_then(|n| n.as_object());
+            prop_assert!(nested.is_some());
+            let nested = nested.expect("nested object");
+            prop_assert!(nested.contains_key("shared"));
+            prop_assert!(nested.contains_key("only_local"));
+            prop_assert!(nested.contains_key("only_remote"));
         }
     }
 }
